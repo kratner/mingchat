@@ -1,0 +1,665 @@
+// MingChat: short messages and screenshots between the Mac and the phone, from the menu bar.
+//
+// v0.1 relays through ntfy (ntfy.sh by default) on one private topic, the same one the `phone` command uses, so
+// the ntfy Android app is the phone side until MingChat for Android exists. Messages from the Mac carry the
+// `computer` tag (or the title "From Mac", as `phone` sends); everything else on the topic came from the phone.
+//
+// Rust owns the network and the history so the listener keeps running while the panel is hidden; the panel
+// (src/App.tsx) only renders what it's sent and calls the commands below.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use base64::Engine;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, Rect, WindowEvent,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::Notify;
+
+const PANEL: &str = "main";
+const TRAY: &str = "mingchat";
+const MAC_TAG: &str = "computer";
+const MAC_TITLE: &str = "From Mac";
+const MAX_HISTORY: usize = 500;
+const HOTKEY: &str = "Ctrl+Alt+M";
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: Option<String>,
+    /// Local copy under the app's data folder (media/), shown through the asset protocol.
+    pub file: Option<String>,
+    /// ntfy's URL; ntfy.sh keeps attachments only a few hours, so the local copy is what lasts.
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Msg {
+    pub id: String,
+    pub time: i64,
+    pub out: bool,
+    pub text: String,
+    pub attachment: Option<Attachment>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Config {
+    server: String,
+    topic: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct History {
+    msgs: Vec<Msg>,
+}
+
+#[derive(Default)]
+struct Inner {
+    msgs: Vec<Msg>,
+    unread: u32,
+    connected: bool,
+    hidden_at: Option<Instant>,
+}
+
+struct Chat {
+    inner: Mutex<Inner>,
+    config: Mutex<Config>,
+    /// Wakes the listener so it reconnects with a new server or topic.
+    reconnect: Arc<Notify>,
+    client: reqwest::Client,
+}
+
+// ---------- ntfy messages ----------
+
+#[derive(Deserialize, Debug)]
+struct NtfyAttachment {
+    name: String,
+    #[serde(rename = "type")]
+    mime: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+struct NtfyMsg {
+    id: String,
+    time: i64,
+    event: String,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    attachment: Option<NtfyAttachment>,
+}
+
+fn is_from_mac(m: &NtfyMsg) -> bool {
+    m.tags.iter().any(|t| t == MAC_TAG) || m.title.as_deref() == Some(MAC_TITLE)
+}
+
+/// ntfy fills `message` with "You received a file: name" when a file comes with no text; that's noise here.
+fn text_of(m: &NtfyMsg) -> String {
+    let text = m.message.clone().unwrap_or_default();
+    match &m.attachment {
+        Some(a) if text == format!("You received a file: {}", a.name) => String::new(),
+        _ => text,
+    }
+}
+
+fn to_msg(m: &NtfyMsg) -> Msg {
+    Msg {
+        id: m.id.clone(),
+        time: m.time,
+        out: is_from_mac(m),
+        text: text_of(m),
+        attachment: m.attachment.as_ref().map(|a| Attachment {
+            name: a.name.clone(),
+            mime: a.mime.clone(),
+            file: None,
+            url: a.url.clone(),
+        }),
+    }
+}
+
+pub fn first_link(text: &str) -> Option<String> {
+    text.split_whitespace()
+        .find(|w| w.starts_with("https://") || w.starts_with("http://"))
+        .map(|w| w.trim_end_matches(|c: char| matches!(c, ')' | '>' | '"' | '\'' | ',' | '.')).to_string())
+}
+
+// ---------- files ----------
+
+fn data_dir(app: &AppHandle) -> PathBuf {
+    let dir = app.path().app_data_dir().expect("app data dir");
+    let _ = fs::create_dir_all(dir.join("media"));
+    dir
+}
+
+fn safe_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+    if n.is_empty() { "file".into() } else { n }
+}
+
+fn media_path(app: &AppHandle, id: &str, name: &str) -> PathBuf {
+    data_dir(app).join("media").join(format!("{id}-{}", safe_name(name)))
+}
+
+fn load_config(app: &AppHandle) -> Config {
+    let path = data_dir(app).join("config.json");
+    if let Ok(c) = fs::read_to_string(&path).map_err(|_| ()).and_then(|s| serde_json::from_str(&s).map_err(|_| ())) {
+        return c;
+    }
+    // First run: share the `phone` command's topic if this Mac has one, else make a new private one.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let topic = fs::read_to_string(format!("{home}/.config/phone/topic"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(new_topic);
+    let c = Config { server: "https://ntfy.sh".into(), topic };
+    let _ = fs::write(&path, serde_json::to_string_pretty(&c).unwrap());
+    c
+}
+
+fn new_topic() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::from("ming-");
+    while out.len() < 25 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
+        for b in h.finish().to_le_bytes() {
+            out.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[(b % 36) as usize] as char);
+        }
+    }
+    out.truncate(25);
+    out
+}
+
+fn load_history(app: &AppHandle) -> Vec<Msg> {
+    fs::read_to_string(data_dir(app).join("history.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<History>(&s).ok())
+        .map(|h| h.msgs)
+        .unwrap_or_default()
+}
+
+fn save_history(app: &AppHandle, msgs: &[Msg]) {
+    let h = History { msgs: msgs.to_vec() };
+    let path = data_dir(app).join("history.json");
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, serde_json::to_string(&h).unwrap()).is_ok() {
+        let _ = fs::rename(tmp, path);
+    }
+}
+
+// ---------- the thread ----------
+
+#[derive(Clone, Serialize)]
+struct Status {
+    connected: bool,
+    unread: u32,
+}
+
+/// Adds a message (or fills in a local file for one already there). Returns true if it was new.
+fn add(app: &AppHandle, msg: Msg) -> bool {
+    let chat = app.state::<Chat>();
+    let mut inner = chat.inner.lock().unwrap();
+    if let Some(existing) = inner.msgs.iter_mut().find(|m| m.id == msg.id) {
+        // The echo of something we sent: keep our local file.
+        if existing.attachment.as_ref().and_then(|a| a.file.as_ref()).is_none() && msg.attachment.is_some() {
+            existing.attachment = msg.attachment.clone();
+            let _ = app.emit("chat:message", existing.clone());
+        }
+        return false;
+    }
+    inner.msgs.push(msg.clone());
+    inner.msgs.sort_by_key(|m| m.time);
+    let overflow = inner.msgs.len().saturating_sub(MAX_HISTORY);
+    inner.msgs.drain(..overflow);
+    save_history(app, &inner.msgs);
+    drop(inner);
+    let _ = app.emit("chat:message", msg);
+    true
+}
+
+fn set_status(app: &AppHandle, connected: Option<bool>, unread: Option<u32>) {
+    let chat = app.state::<Chat>();
+    let mut inner = chat.inner.lock().unwrap();
+    if let Some(c) = connected {
+        inner.connected = c;
+    }
+    if let Some(u) = unread {
+        inner.unread = u;
+    }
+    let status = Status { connected: inner.connected, unread: inner.unread };
+    drop(inner);
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        // The unread count sits beside the menu-bar icon; nothing when it's zero.
+        let _ = tray.set_title(if status.unread > 0 { Some(status.unread.to_string()) } else { None });
+        let _ = tray.set_tooltip(Some(if status.connected { "MingChat" } else { "MingChat (offline)" }));
+    }
+    let _ = app.emit("chat:status", status);
+}
+
+fn panel_open(app: &AppHandle) -> bool {
+    app.get_webview_window(PANEL).map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false)
+}
+
+async fn download(app: &AppHandle, msg: &mut Msg) {
+    let Some(att) = msg.attachment.as_mut() else { return };
+    let Some(url) = att.url.clone() else { return };
+    let path = media_path(app, &msg.id, &att.name);
+    if !path.exists() {
+        let client = app.state::<Chat>().client.clone();
+        let Ok(resp) = client.get(&url).send().await else { return };
+        let Ok(bytes) = resp.bytes().await else { return };
+        if fs::write(&path, &bytes).is_err() {
+            return;
+        }
+    }
+    att.file = Some(path.to_string_lossy().into_owned());
+}
+
+async fn on_line(app: &AppHandle, line: &[u8]) {
+    let Ok(m) = serde_json::from_slice::<NtfyMsg>(line) else { return };
+    if m.event != "message" {
+        return;
+    }
+    let mut msg = to_msg(&m);
+    let known = {
+        let chat = app.state::<Chat>();
+        let inner = chat.inner.lock().unwrap();
+        inner.msgs.iter().any(|x| x.id == msg.id)
+    };
+    if known {
+        return;
+    }
+    download(app, &mut msg).await;
+    let incoming = !msg.out;
+    let body = if !msg.text.is_empty() {
+        msg.text.clone()
+    } else {
+        msg.attachment.as_ref().map(|a| format!("📎 {}", a.name)).unwrap_or_default()
+    };
+    if add(app, msg) && incoming {
+        if !panel_open(app) {
+            let unread = app.state::<Chat>().inner.lock().unwrap().unread + 1;
+            set_status(app, None, Some(unread));
+        }
+        let _ = app.notification().builder().title("MingChat").body(body).show();
+    }
+}
+
+/// Holds one streaming connection to `<server>/<topic>/json` open, reconnecting with backoff. ntfy sends a
+/// keepalive every 45 s, so 100 s of silence means the connection is dead.
+fn start_listener(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut backoff = 1u64;
+        loop {
+            let (cfg, reconnect, client, since) = {
+                let chat = app.state::<Chat>();
+                let inner = chat.inner.lock().unwrap();
+                let since = inner.msgs.last().map(|m| m.id.clone()).unwrap_or_else(|| "12h".into());
+                (chat.config.lock().unwrap().clone(), chat.reconnect.clone(), chat.client.clone(), since)
+            };
+            let url = format!("{}/{}/json?since={}", cfg.server.trim_end_matches('/'), cfg.topic, since);
+            let resp = tokio::select! {
+                r = client.get(&url).send() => r,
+                _ = reconnect.notified() => { backoff = 1; continue; }
+            };
+            if let Ok(resp) = resp.and_then(|r| r.error_for_status()) {
+                set_status(&app, Some(true), None);
+                backoff = 1;
+                let mut stream = resp.bytes_stream();
+                let mut buf: Vec<u8> = Vec::new();
+                loop {
+                    let next = tokio::select! {
+                        n = tokio::time::timeout(Duration::from_secs(100), stream.next()) => n,
+                        _ = reconnect.notified() => break,
+                    };
+                    match next {
+                        Ok(Some(Ok(bytes))) => {
+                            buf.extend_from_slice(&bytes);
+                            while let Some(pos) = buf.iter().position(|&c| c == b'\n') {
+                                let line: Vec<u8> = buf.drain(..=pos).collect();
+                                on_line(&app, &line).await;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            set_status(&app, Some(false), None);
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
+                _ = reconnect.notified() => {}
+            }
+            backoff = (backoff * 2).min(30);
+        }
+    });
+}
+
+// ---------- sending ----------
+
+fn topic_url(app: &AppHandle) -> String {
+    let cfg = app.state::<Chat>().config.lock().unwrap().clone();
+    format!("{}/{}", cfg.server.trim_end_matches('/'), cfg.topic)
+}
+
+async fn publish(app: &AppHandle, req: reqwest::RequestBuilder) -> Result<NtfyMsg, String> {
+    let resp = req
+        .header("Title", MAC_TITLE)
+        .header("Tags", MAC_TAG)
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach the relay: {e}"))?;
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("the relay said {code}: {}", body.trim()));
+    }
+    let _ = app;
+    resp.json::<NtfyMsg>().await.map_err(|e| format!("odd reply from the relay: {e}"))
+}
+
+#[tauri::command]
+async fn send_text(app: AppHandle, text: String) -> Result<Msg, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("nothing to send".into());
+    }
+    let client = app.state::<Chat>().client.clone();
+    let mut req = client.post(topic_url(&app)).body(text.clone());
+    if let Some(link) = first_link(&text) {
+        // Tapping the notification opens the link; the button does the same.
+        req = req.header("Click", link.clone()).header("Actions", format!("view, Open link, {link}"));
+    }
+    let m = publish(&app, req).await?;
+    let mut msg = to_msg(&m);
+    msg.out = true;
+    msg.text = text;
+    add(&app, msg.clone());
+    Ok(msg)
+}
+
+async fn send_data(app: &AppHandle, name: String, bytes: Vec<u8>, caption: Option<String>) -> Result<Msg, String> {
+    let name = safe_name(&name);
+    let client = app.state::<Chat>().client.clone();
+    let mut req = client.put(topic_url(app)).header("Filename", name.clone()).body(bytes.clone());
+    if let Some(c) = caption.as_ref().filter(|c| !c.trim().is_empty()) {
+        // Headers are ASCII-only in practice; ntfy decodes RFC 2047 for anything else.
+        let encoded = format!("=?UTF-8?B?{}?=", base64::engine::general_purpose::STANDARD.encode(c.trim()));
+        req = req.header("Message", encoded);
+    }
+    let m = publish(app, req).await?;
+    let mut msg = to_msg(&m);
+    msg.out = true;
+    if let Some(c) = caption {
+        msg.text = c.trim().to_string();
+    }
+    let path = media_path(app, &msg.id, &name);
+    let _ = fs::write(&path, &bytes);
+    if let Some(att) = msg.attachment.as_mut() {
+        att.file = Some(path.to_string_lossy().into_owned());
+    }
+    add(app, msg.clone());
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn send_file(app: AppHandle, path: String, caption: Option<String>) -> Result<Msg, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("couldn't read {path}: {e}"))?;
+    let name = PathBuf::from(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or("file".into());
+    send_data(&app, name, bytes, caption).await
+}
+
+#[tauri::command]
+async fn send_bytes(app: AppHandle, name: String, data: String, caption: Option<String>) -> Result<Msg, String> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    send_data(&app, name, bytes, caption).await
+}
+
+// ---------- panel commands ----------
+
+#[derive(Serialize)]
+struct Snapshot {
+    msgs: Vec<Msg>,
+    connected: bool,
+    server: String,
+    topic: String,
+    hotkey: &'static str,
+}
+
+#[tauri::command]
+fn snapshot(app: AppHandle) -> Snapshot {
+    let chat = app.state::<Chat>();
+    let inner = chat.inner.lock().unwrap();
+    let cfg = chat.config.lock().unwrap();
+    Snapshot {
+        msgs: inner.msgs.clone(),
+        connected: inner.connected,
+        server: cfg.server.clone(),
+        topic: cfg.topic.clone(),
+        hotkey: HOTKEY,
+    }
+}
+
+#[tauri::command]
+fn set_config(app: AppHandle, server: String, topic: String) -> Result<(), String> {
+    let server = server.trim().trim_end_matches('/').to_string();
+    let topic = topic.trim().to_string();
+    if !(server.starts_with("https://") || server.starts_with("http://")) {
+        return Err("the server must start with https://".into());
+    }
+    if topic.len() < 8 || !topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("the topic needs 8 or more letters, digits, - or _".into());
+    }
+    let c = Config { server, topic };
+    fs::write(data_dir(&app).join("config.json"), serde_json::to_string_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
+    let chat = app.state::<Chat>();
+    *chat.config.lock().unwrap() = c;
+    chat.reconnect.notify_waiters();
+    Ok(())
+}
+
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("not a web link".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_media(app: AppHandle, path: String) -> Result<(), String> {
+    let media = data_dir(&app).join("media");
+    if !PathBuf::from(&path).starts_with(&media) {
+        return Err("not a MingChat file".into());
+    }
+    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn hide_panel(app: AppHandle) {
+    hide(&app);
+}
+
+// ---------- the menu-bar panel ----------
+
+fn hide(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(PANEL) {
+        let _ = w.hide();
+        app.state::<Chat>().inner.lock().unwrap().hidden_at = Some(Instant::now());
+    }
+}
+
+/// Opens the panel just under the menu-bar icon (or toggles it shut).
+fn toggle(app: &AppHandle, rect: Option<Rect>) {
+    let Some(w) = app.get_webview_window(PANEL) else { return };
+    if w.is_visible().unwrap_or(false) {
+        hide(app);
+        return;
+    }
+    // Clicking the icon while the panel is open first blurs (and hides) it; don't reopen on that same click.
+    let just_hidden = app.state::<Chat>().inner.lock().unwrap().hidden_at.map(|t| t.elapsed() < Duration::from_millis(250));
+    if just_hidden == Some(true) {
+        return;
+    }
+    let rect = rect.or_else(|| app.tray_by_id(TRAY).and_then(|t| t.rect().ok().flatten()));
+    if let Some(rect) = rect {
+        let scale = w.scale_factor().unwrap_or(1.0);
+        let pos = rect.position.to_physical::<f64>(scale);
+        let size = rect.size.to_physical::<f64>(scale);
+        let width = w.outer_size().map(|s| s.width as f64).unwrap_or(360.0 * scale);
+        let mut x = pos.x + size.width / 2.0 - width / 2.0;
+        let y = pos.y + size.height + 4.0 * scale;
+        if let Ok(Some(m)) = w.monitor_from_point(pos.x, pos.y) {
+            let left = m.position().x as f64 + 8.0 * scale;
+            let right = m.position().x as f64 + m.size().width as f64 - width - 8.0 * scale;
+            x = x.clamp(left, right.max(left));
+        }
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    } else {
+        let _ = w.center();
+    }
+    let _ = w.show();
+    let _ = w.set_focus();
+    set_status(app, None, Some(0));
+    let _ = app.emit("chat:shown", ());
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", &format!("Open MingChat    {}", "⌃⌥M"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit MingChat", true, Some("CmdOrCtrl+Q"))?;
+    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    TrayIconBuilder::with_id(TRAY)
+        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?)
+        .tooltip("MingChat")
+        .menu(&menu)
+        // Left-click opens the panel; right-click (or ctrl-click) shows Open / Quit.
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => toggle(app, None),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event
+            {
+                toggle(tray.app_handle(), Some(rect));
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle(app, None);
+                    }
+                })
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            snapshot, send_text, send_file, send_bytes, set_config, open_link, open_media, hide_panel
+        ])
+        .setup(|app| {
+            // A menu-bar app: no Dock icon, no app menu.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let handle = app.handle().clone();
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .user_agent(concat!("MingChat/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            app.manage(Chat {
+                inner: Mutex::new(Inner { msgs: load_history(&handle), ..Default::default() }),
+                config: Mutex::new(load_config(&handle)),
+                reconnect: Arc::new(Notify::new()),
+                client,
+            });
+            build_tray(&handle)?;
+            if let Err(e) = app.global_shortcut().register(HOTKEY) {
+                eprintln!("MingChat: couldn't register {HOTKEY}: {e}");
+            }
+            start_listener(handle);
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            // A popover: clicking anywhere else puts it away.
+            WindowEvent::Focused(f) if window.label() == PANEL => {
+                eprintln!("MingChat: panel focused={f}");
+                if !*f {
+                    hide(window.app_handle());
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                hide(window.app_handle());
+            }
+            _ => {}
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running MingChat");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> NtfyMsg {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn direction_comes_from_tag_or_title() {
+        let mac = parse(r#"{"id":"a","time":1,"event":"message","message":"hi","tags":["computer"]}"#);
+        let phone_cmd = parse(r#"{"id":"b","time":1,"event":"message","message":"hi","title":"From Mac"}"#);
+        let phone = parse(r#"{"id":"c","time":1,"event":"message","message":"hi"}"#);
+        assert!(to_msg(&mac).out && to_msg(&phone_cmd).out && !to_msg(&phone).out);
+    }
+
+    #[test]
+    fn file_only_messages_drop_ntfys_placeholder_text() {
+        let m = parse(
+            r#"{"id":"d","time":1,"event":"message","message":"You received a file: shot.png",
+               "attachment":{"name":"shot.png","type":"image/png","url":"https://ntfy.sh/file/d.png"}}"#,
+        );
+        let msg = to_msg(&m);
+        assert_eq!(msg.text, "");
+        assert_eq!(msg.attachment.unwrap().mime.as_deref(), Some("image/png"));
+    }
+
+    #[test]
+    fn first_link_trims_punctuation() {
+        assert_eq!(first_link("see https://a.b/c)."), Some("https://a.b/c".into()));
+        assert_eq!(first_link("go to https://fourounces.live/, then"), Some("https://fourounces.live/".into()));
+        assert_eq!(first_link("no link here"), None);
+    }
+
+    #[test]
+    fn names_are_made_safe() {
+        assert_eq!(safe_name("a b/../c.png"), "a_b_.._c.png");
+        assert_eq!(safe_name(""), "file");
+        assert_eq!(new_topic().len(), 25);
+    }
+}

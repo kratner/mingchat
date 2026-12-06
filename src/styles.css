@@ -1,0 +1,54 @@
+/* MingChat panel. Four Ounces tokens (tokens.css); system fonts so nothing extra loads. Built down to Safari 12
+   (Mojave): no :has(), no gap on flex in old WebKit (margins instead), no @property. */
+html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+body { font: 13px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; background: var(--fo-bg); color: var(--fo-text);
+  -webkit-user-select: none; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; cursor: pointer; }
+
+.panel { display: flex; flex-direction: column; height: 100%; border: 1px solid var(--fo-line); box-sizing: border-box; }
+.panel.dropping { outline: 3px dashed var(--fo-gold); outline-offset: -6px; }
+
+header { display: flex; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--fo-line);
+  background: var(--fo-surface); }
+.title { font-weight: 700; letter-spacing: .01em; }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-left: 8px; }
+.dot.on { background: var(--fo-success); }
+.dot.off { background: var(--fo-danger); }
+.grow { flex: 1; }
+.icon { background: none; border: 0; font-size: 16px; padding: 2px 6px; border-radius: var(--fo-radius-sm); color: var(--fo-muted); }
+.icon:hover { background: var(--fo-surface-2); color: var(--fo-text); }
+
+.thread { flex: 1; overflow-y: auto; padding: 10px; }
+.empty { color: var(--fo-muted); text-align: center; margin-top: 40%; padding: 0 20px; }
+.msg { display: flex; flex-direction: column; margin-bottom: 10px; }
+.msg.out { align-items: flex-end; }
+.msg.in { align-items: flex-start; }
+.bubble { max-width: 82%; padding: 7px 10px; border-radius: 14px; -webkit-user-select: text; user-select: text; cursor: text;
+  word-wrap: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
+.out .bubble { background: var(--fo-gold-soft); border-bottom-right-radius: 4px; }
+.in .bubble { background: var(--fo-surface); border: 1px solid var(--fo-line); border-bottom-left-radius: 4px; }
+.bubble img { display: block; max-width: 100%; max-height: 240px; border-radius: 8px; cursor: zoom-in; }
+.bubble img + .text { margin-top: 6px; }
+.bubble a { color: var(--fo-gold-ink); text-decoration: underline; cursor: pointer; }
+.file { background: none; border: 0; padding: 0; text-decoration: underline; }
+.when { font-size: 10.5px; color: var(--fo-muted); margin-top: 2px; padding: 0 4px; }
+
+.error { background: var(--fo-danger); color: #fff; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+
+footer { display: flex; align-items: flex-end; padding: 8px; border-top: 1px solid var(--fo-line); background: var(--fo-surface); }
+footer textarea { flex: 1; resize: none; max-height: 96px; min-height: 20px; margin: 0 6px; padding: 6px 10px; font: inherit;
+  border: 1px solid var(--fo-line); border-radius: 16px; background: var(--fo-bg); color: var(--fo-text); outline: none; }
+footer textarea:focus { border-color: var(--fo-gold); }
+.primary { background: var(--fo-gold); color: var(--fo-on-gold); border: 0; border-radius: var(--fo-radius-pill); padding: 6px 12px; font-weight: 600; }
+.primary:disabled { opacity: .45; cursor: default; }
+
+.settings { flex: 1; padding: 12px; overflow-y: auto; }
+.settings label { display: block; font-weight: 600; margin-bottom: 10px; }
+.settings input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 6px 8px; font: 12px var(--fo-font-mono);
+  border: 1px solid var(--fo-line); border-radius: var(--fo-radius-sm); background: var(--fo-surface); color: var(--fo-text);
+  -webkit-user-select: text; user-select: text; }
+.hint { color: var(--fo-muted); font-size: 12px; }
+.row { display: flex; align-items: center; }
+.row button { margin-left: 6px; padding: 5px 10px; border: 1px solid var(--fo-line); border-radius: var(--fo-radius-pill); background: var(--fo-surface); }
+.row button:first-child { margin-left: 0; }
+.row button.primary { border-color: var(--fo-gold); background: var(--fo-gold); }
