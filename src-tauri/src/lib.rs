@@ -27,6 +27,50 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Notify;
 
+mod hub;
+
+/// The Four Ounces hub (kratner/fourounces-hub): while it runs, MingChat's own icon is hidden and the panel opens
+/// under the hub's icon instead.
+static HUB: Mutex<Option<Option<hub::Anchor>>> = Mutex::new(None);
+
+fn hub_rect() -> Option<Rect> {
+    let a = (*HUB.lock().unwrap())??;
+    Some(Rect {
+        position: tauri::Position::Physical(PhysicalPosition::new(a.x as i32, a.y as i32)),
+        size: tauri::Size::Physical(tauri::PhysicalSize::new(a.w as u32, a.h as u32)),
+    })
+}
+
+fn start_hub(app: &AppHandle) {
+    let (a, b) = (app.clone(), app.clone());
+    hub::start(
+        "live.fourounces.mingchat",
+        "MingChat",
+        vec![("open", "Open MingChat    ⌃⌥M".into()), ("-", String::new()), ("quit", "Quit MingChat".into())],
+        move |on| {
+            *HUB.lock().unwrap() = if on { Some(None) } else { None };
+            let h = a.clone();
+            let _ = a.run_on_main_thread(move || {
+                if let Some(t) = h.tray_by_id(TRAY) {
+                    let _ = t.set_visible(!on);
+                }
+            });
+        },
+        move |cmd| {
+            if let Some(anchor) = cmd.anchor {
+                if let Some(slot) = HUB.lock().unwrap().as_mut() {
+                    *slot = Some(anchor);
+                }
+            }
+            match cmd.action.as_str() {
+                "open" => toggle(&b, hub_rect()),
+                "quit" => b.exit(0),
+                _ => {}
+            }
+        },
+    );
+}
+
 const PANEL: &str = "main";
 const TRAY: &str = "mingchat";
 const MAC_TAG: &str = "computer";
@@ -517,7 +561,8 @@ fn toggle(app: &AppHandle, rect: Option<Rect>) {
     if just_hidden == Some(true) {
         return;
     }
-    let rect = rect.or_else(|| app.tray_by_id(TRAY).and_then(|t| t.rect().ok().flatten()));
+    let hub_on = HUB.lock().unwrap().is_some();
+    let rect = rect.or_else(|| if hub_on { hub_rect() } else { app.tray_by_id(TRAY).and_then(|t| t.rect().ok().flatten()) });
     if let Some(rect) = rect {
         let scale = w.scale_factor().unwrap_or(1.0);
         let pos = rect.position.to_physical::<f64>(scale);
@@ -598,6 +643,7 @@ pub fn run() {
                 client,
             });
             build_tray(&handle)?;
+            start_hub(&handle);
             if let Err(e) = app.global_shortcut().register(HOTKEY) {
                 eprintln!("MingChat: couldn't register {HOTKEY}: {e}");
             }
