@@ -6,8 +6,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getVersion } from "@tauri-apps/api/app";
 
-type Attachment = { name: string; mime: string | null; file: string | null; url: string | null };
-type Msg = { id: string; time: number; out: boolean; text: string; attachment: Attachment | null };
+type Attachment = { name: string; mime: string | null; file: string | null; url: string | null; sealed: boolean };
+type Msg = { id: string; time: number; out: boolean; text: string; attachment: Attachment | null; plain: boolean; locked: boolean };
+const PHONE_APP = "https://fourounces.live/mingchat/app/";
+// The link the phone opens (or scans as a QR code) to pair: topic and key after the #, which browsers never send to
+// a server. The relay server only when it isn't ntfy.sh.
+function pairLink(server: string, topic: string, key: string) {
+  const s = server.trim().replace(/\/+$/, "");
+  return PHONE_APP + "#t=" + encodeURIComponent(topic.trim()) + "&k=" + encodeURIComponent(key.trim()) +
+    (s && s !== "https://ntfy.sh" ? "&s=" + encodeURIComponent(s) : "");
+}
 // Mirrors topic_problem in lib.rs (which has the final say when saving): the topic is the only key, so it must be
 // long and varied enough that nobody else guesses or happens to pick it.
 function topicProblem(t: string): string | null {
@@ -18,7 +26,7 @@ function topicProblem(t: string): string | null {
   return null;
 }
 
-type Snapshot = { msgs: Msg[]; connected: boolean; server: string; topic: string; hotkey: string; detached: boolean };
+type Snapshot = { msgs: Msg[]; connected: boolean; server: string; topic: string; key: string; hotkey: string; detached: boolean };
 
 const LINK = /(https?:\/\/[^\s<>"')]+[^\s<>"').,;:!?])/g;
 
@@ -67,9 +75,14 @@ function Bubble({ m }: { m: Msg }) {
             📎 {a.name}
           </button>
         ) : null}
-        {m.text ? <div className="text"><Linked text={m.text} /></div> : null}
+        {m.locked ? (
+          <div className="text locked">🔒 Can't unlock this message: it was sent with a different key. Pair your phone again (⚙︎ → Pair a phone).</div>
+        ) : m.text ? <div className="text"><Linked text={m.text} /></div> : null}
       </div>
-      <div className="when">{m.out ? (navigator.userAgent.includes("Windows") ? "PC" : "Mac") : "Phone"} · {when(m.time)}</div>
+      <div className="when">
+        {m.out ? (navigator.userAgent.includes("Windows") ? "PC" : "Mac") : "Phone"} · {when(m.time)}
+        {m.plain ? <span className="plain" title="Sent before encryption, or by an app without the key: the relay could read it"> · not encrypted</span> : null}
+      </div>
     </div>
   );
 }
@@ -86,6 +99,11 @@ export default function App() {
   const [server, setServer] = useState("");
   const [topic, setTopic] = useState("");
   const [savedTopic, setSavedTopic] = useState("");
+  const [key, setKey] = useState("");
+  const [savedKey, setSavedKey] = useState("");
+  const [savedServer, setSavedServer] = useState("");
+  const [pairing, setPairing] = useState(false);
+  const [qr, setQr] = useState("");
   const [hotkey, setHotkey] = useState("");
   const [dropping, setDropping] = useState(false);
   const [detached, setDetached] = useState(false);
@@ -102,6 +120,9 @@ export default function App() {
       setServer(s.server);
       setTopic(s.topic);
       setSavedTopic(s.topic);
+      setSavedServer(s.server);
+      setKey(s.key);
+      setSavedKey(s.key);
       setHotkey(s.hotkey);
       setDetached(s.detached);
     });
@@ -176,11 +197,17 @@ export default function App() {
   }
 
   function saveSettings() {
-    invoke("set_config", { server, topic }).then(
-      () => { setSettings(false); setError(""); },
+    invoke("set_config", { server, topic, key }).then(
+      () => { setSettings(false); setPairing(false); setError(""); load(); },
       (e) => setError(String(e)),
     );
   }
+
+  // The QR code shows the saved settings: what the phone pairs with has to be what this computer uses.
+  useEffect(() => {
+    if (!pairing || !savedKey) return;
+    invoke<string>("pair_qr", { link: pairLink(savedServer, savedTopic, savedKey) }).then(setQr, (e) => setError(String(e)));
+  }, [pairing, savedServer, savedTopic, savedKey]);
 
   return (
     <div className={"panel" + (dropping ? " dropping" : "") + (detached ? " detached" : "")}>
@@ -221,28 +248,48 @@ export default function App() {
         </div>
       ) : settings ? (
         <div className="settings">
+          <div className="pair">
+            <div className="row">
+              <strong className="grow">Pair a phone</strong>
+              <button onClick={() => setPairing(!pairing)}>{pairing ? "Hide" : "Show code"}</button>
+            </div>
+            {pairing ? (
+              <>
+                {qr ? <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+                <p className="hint">
+                  Scan it with the phone's camera, or send yourself the link, and tap Start. The code holds the key that
+                  locks your messages: show it only to your own phone.
+                </p>
+                <div className="row">
+                  <button onClick={() => navigator.clipboard.writeText(pairLink(savedServer, savedTopic, savedKey))}>Copy pairing link</button>
+                </div>
+              </>
+            ) : (
+              <p className="hint">Messages are end-to-end encrypted: the relay carries only scrambled text. Your phone needs the key once.</p>
+            )}
+          </div>
           <label>Relay server<input value={server} onChange={(e) => setServer(e.target.value)} spellCheck={false} /></label>
           <label>Private topic<input value={topic} onChange={(e) => setTopic(e.target.value)} spellCheck={false} /></label>
           <div className="row topic-tools">
             <button onClick={() => invoke<string>("random_topic").then(setTopic)}>New random topic</button>
-            <button onClick={() => navigator.clipboard.writeText(topic)}>Copy topic</button>
+            <button onClick={() => invoke<string>("random_key").then(setKey)} title="Messages sent with the old key can't be read with the new one">New key</button>
           </div>
           {topicProblem(topic) ? (
             <p className="hint warn">{topicProblem(topic)} New random topic makes a safe one.</p>
-          ) : topic.trim() !== savedTopic ? (
+          ) : topic.trim() !== savedTopic || key.trim() !== savedKey || server.trim().replace(/\/+$/, "") !== savedServer ? (
             <p className="hint warn">
-              After saving, subscribe the ntfy app on your phone (and MingChat on your other computers) to the new
-              topic. Messages sent to the old one won't show here. The phone command on this computer follows along.
+              After saving, pair your phone again (and MingChat on your other computers) with the new code. The
+              phone command on this computer follows along.
             </p>
           ) : null}
           <p className="hint">
-            On the phone: the ntfy app, subscribed to this topic on this server. The topic is the only key, so keep it to
-            yourself. Open MingChat from anywhere with {hotkey.replace("Ctrl+Alt+", "⌃⌥")}.
+            The topic and the key stay on your devices; keep them to yourself. Open MingChat from anywhere with{" "}
+            {hotkey.replace("Ctrl+Alt+", "⌃⌥")}.
           </p>
           <div className="row">
             <span className="grow" />
             <button className="link" onClick={() => { setSettings(false); setAbout(true); }}>About · v{version}</button>
-            <button onClick={() => { setSettings(false); load(); }}>Cancel</button>
+            <button onClick={() => { setSettings(false); setPairing(false); load(); }}>Cancel</button>
             <button className="primary" onClick={saveSettings} disabled={!!topicProblem(topic)}>Save</button>
           </div>
         </div>

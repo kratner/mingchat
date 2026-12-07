@@ -18,6 +18,12 @@ Planning: kratner/planning #58.
   attach, pictures cached past ntfy.sh's few-hour attachment expiry. Setup link `…/app/#t=<topic>`.
 - **M4 Private relay + encryption.** End-to-end encrypt payloads (a shared key paired by QR code) so the relay
   can't read them; self-hosted ntfy or a Cloudflare Worker + Durable Object instead of ntfy.sh; pair devices by QR.
+  - **M4a End-to-end encryption, v0.2.0 (started 2026-12-07).** Split from the relay half: encryption first, on
+    ntfy.sh. Format "mc1" (README → Encryption): AES-256-GCM, one random 256-bit key per pair, shared by the
+    pairing link `…/app/#t=<topic>&k=<key>` or its QR code. The `phone` command encrypts too (`cli/phone.mjs`,
+    key in `~/.config/phone/key`).
+  - **M4b Private relay.** Our own relay (Cloudflare Worker + Durable Object, or self-hosted ntfy) so ntfy.sh doesn't
+    see the topic and timing either. Not started.
 - **M5 Windows.** Same app in the tray.
 
 ## Decisions
@@ -26,3 +32,6 @@ Planning: kratner/planning #58.
 - Direction: messages from the Mac carry the `computer` tag (or the title "From Mac", as the `phone` command sends).
 - Icon: two speech bubbles, cream on ochre `#7A4E12` (6.0:1). Provisional; Keith may change the ground.
 - Joins the Four Ounces menu-bar hub when that exists (planning #60).
+- **Encryption (Keith, 2026-12-07, "yes to both, build it as v0.2.0"):** (1) the ntfy Android app is dropped as a
+  phone side: it can't read encrypted messages, so the MingChat phone app is the only one. (2) During the switch,
+  plain-text messages still show, marked "not encrypted", for one release (v0.2.x); the release after refuses them.

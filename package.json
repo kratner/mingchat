@@ -1,7 +1,7 @@
 {
   "name": "mingchat",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.2.0",
   "type": "module",
   "description": "Short messages and screenshots between your Mac and your phone, from the menu bar.",
   "license": "MIT",
@@ -11,8 +11,9 @@
     "tauri": "tauri",
     "app": "sh scripts/build-app.sh",
     "icons": "node scripts/icons.mjs",
-    "test": "cd src-tauri && cargo test",
-    "test:phone": "node phone-tests/phone.test.mjs"
+    "test": "cd src-tauri && cargo test && cd .. && node phone-tests/seal.test.mjs",
+    "test:phone": "node phone-tests/phone.test.mjs",
+    "test:seal": "node phone-tests/seal.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

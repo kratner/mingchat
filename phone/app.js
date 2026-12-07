@@ -1,8 +1,10 @@
 // FILE: phone/app.js
 // MingChat for the phone: the same ntfy topic the computer's MingChat uses. Messages from the computer are on the
 // left, this phone's on the right. History: what this phone has seen (kept here, up to 500 messages), plus
-// whatever ntfy.sh still holds (about 12 hours) when the app opens.
-import { all, clear, del, entries, firstLink, get, put, toMsg } from './db.js';
+// whatever ntfy.sh still holds (about 12 hours) when the app opens. Since v0.2 every message is end-to-end encrypted
+// with the key from the pairing link (seal.js); plain-text ones still show, marked "not encrypted", for one release.
+import { all, clear, decode, del, entries, get, put } from './db.js';
+import { FILE_NAME, keyProblem, openFile, seal, sealFile } from './seal.js';
 
 const KEEP = 500;
 const DEFAULT_SERVER = 'https://ntfy.sh';
@@ -11,6 +13,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   server: DEFAULT_SERVER,
   topic: '',
+  key: '',
   msgs: [],
   live: null, // EventSource while the app is in view
   pushOn: false,
@@ -31,10 +34,12 @@ async function load() {
   const s = (await get('settings')) || {};
   state.server = s.server || DEFAULT_SERVER;
   state.topic = s.topic || '';
+  state.key = s.key || '';
   state.msgs = (await get('msgs')) || [];
 }
 
-const saveSettings = () => put('settings', { server: state.server, topic: state.topic });
+const saveSettings = () => put('settings', { server: state.server, topic: state.topic, key: state.key });
+const decodeAll = (list) => Promise.all(list.filter((m) => m.event === 'message').map((m) => decode(m, state.key)));
 const topicUrl = () => `${state.server.replace(/\/+$/, '')}/${state.topic}`;
 
 async function saveMsgs() {
@@ -79,7 +84,7 @@ async function catchUp() {
     const r = await fetch(`${topicUrl()}/json?poll=1&since=${encodeURIComponent(since)}`);
     if (!r.ok) throw new Error(`${r.status}`);
     const lines = (await r.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
-    if (await merge(lines.filter((m) => m.event === 'message').map(toMsg))) render();
+    if (await merge(await decodeAll(lines))) render();
     setOnline(true);
   } catch {
     setOnline(false);
@@ -94,7 +99,7 @@ function connect() {
   es.onerror = () => setOnline(false); // EventSource reconnects by itself
   es.onmessage = async (e) => {
     const m = JSON.parse(e.data);
-    if (m.event === 'message' && (await merge([toMsg(m)]))) render();
+    if (m.event === 'message' && (await merge(await decodeAll([m])))) render();
   };
   state.live = es;
 }
@@ -110,31 +115,75 @@ function setOnline(on) {
   dot.title = on ? 'Connected' : 'Offline: reconnecting';
 }
 
-// Headers are ASCII-only; ntfy decodes RFC 2047 for anything else (as the desktop app sends captions).
-const header = (v) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(v)))}?=`);
 const safeName = (n) => (n || 'file').replace(/[^A-Za-z0-9._-]/g, '_') || 'file';
+// ntfy keeps a message up to 4096 bytes and turns a longer one into a file; longer sealed text goes as message.txt.
+const MAX_SEALED = 4000;
+const MAX_CAPTION = 1000;
 
+/** Posts to the relay; returns ntfy's JSON for the new message. */
 async function publish(init) {
   const r = await fetch(topicUrl(), { ...init, headers: { Tags: 'phone', ...(init.headers || {}) } });
   if (!r.ok) throw new Error(`The relay said ${r.status}: ${(await r.text()).trim()}`);
-  return toMsg(await r.json());
+  return r.json();
 }
 
 async function sendText(text) {
   text = text.trim();
   if (!text) return;
-  const link = firstLink(text);
-  const m = await publish({ method: 'POST', body: text, headers: link ? { Click: link } : {} });
-  await merge([{ ...m, mine: true, text }]);
+  const body = await seal(state.key, { v: 1, from: 'phone', text });
+  if (body.length > MAX_SEALED) {
+    const file = new File([text], 'message.txt', { type: 'text/plain' });
+    return sendFile(file, 'Long message, in the file');
+  }
+  // No Click header: the link is inside the encrypted message.
+  const m = await publish({ method: 'POST', body });
+  await merge([{ id: m.id, time: m.time, mine: true, text, click: null, att: null }]);
   render();
 }
 
 async function sendFile(file, caption) {
-  const headers = { Filename: safeName(file.name) };
-  if (caption?.trim()) headers.Message = header(caption.trim());
-  const m = await publish({ method: 'PUT', body: file, headers });
-  await merge([{ ...m, mine: true, text: caption?.trim() || '' }]);
+  const name = safeName(file.name);
+  const text = [...(caption || '').trim()].slice(0, MAX_CAPTION).join('');
+  const mime = file.type || '';
+  const envelope = { v: 1, from: 'phone', text, name, ...(mime ? { mime } : {}) };
+  const body = await sealFile(state.key, new Uint8Array(await file.arrayBuffer()));
+  const m = await publish({ method: 'PUT', body, headers: { Filename: FILE_NAME, Message: await seal(state.key, envelope) } });
+  // Our own copy shows from the file we have, not a round trip to the relay.
+  unlocked.set(m.id, Promise.resolve(URL.createObjectURL(file)));
+  await merge([{ id: m.id, time: m.time, mine: true, text, click: null, att: { name, mime, url: m.attachment?.url, sealed: true } }]);
   render();
+}
+
+// ---------- attachments: the relay holds them encrypted; unlock on demand ----------
+
+const unlocked = new Map(); // message id → Promise of an object URL
+
+function unlockedUrl(m) {
+  if (!m.att.sealed) return Promise.resolve(m.att.url);
+  if (!unlocked.has(m.id)) {
+    const p = (async () => {
+      const r = await fetch(m.att.url); // through the service worker, which keeps a copy
+      if (!r.ok) throw new Error(`${r.status}`);
+      const bytes = await openFile(state.key, new Uint8Array(await r.arrayBuffer()));
+      return URL.createObjectURL(new Blob([bytes], { type: m.att.mime || 'application/octet-stream' }));
+    })();
+    p.catch(() => setTimeout(() => unlocked.delete(m.id), 30000)); // try again later
+    unlocked.set(m.id, p);
+  }
+  return unlocked.get(m.id);
+}
+
+async function openAttachment(m) {
+  try {
+    const url = await unlockedUrl(m);
+    const a = document.createElement('a');
+    a.href = url;
+    if (m.att.sealed && !/^image\//.test(m.att.mime)) a.download = m.att.name;
+    else a.target = '_blank';
+    a.click();
+  } catch {
+    showError(`${m.att.name} is no longer on the relay (it keeps files a few hours).`);
+  }
 }
 
 // ---------- notifications (ntfy.sh Web Push) ----------
@@ -254,20 +303,29 @@ function render() {
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
     if (m.att) {
+      const fileLink = () => {
+        const a = document.createElement('a');
+        a.href = '#';
+        a.textContent = `📎 ${m.att.name}`;
+        a.onclick = (e) => {
+          e.preventDefault();
+          openAttachment(m);
+        };
+        return a;
+      };
       if (/^image\//.test(m.att.mime) || /\.(png|jpe?g|gif|webp|heic)$/i.test(m.att.name)) {
         const img = document.createElement('img');
-        img.src = m.att.url;
         img.alt = m.att.name;
-        img.loading = 'lazy';
-        img.onclick = () => window.open(m.att.url, '_blank');
+        img.onclick = () => openAttachment(m);
+        unlockedUrl(m).then((u) => (img.src = u), () => img.replaceWith(fileLink()));
         bubble.append(img);
-      } else {
-        const a = document.createElement('a');
-        a.href = m.att.url;
-        a.target = '_blank';
-        a.textContent = `📎 ${m.att.name}`;
-        bubble.append(a);
-      }
+      } else bubble.append(fileLink());
+    }
+    if (m.locked) {
+      const t = document.createElement('div');
+      t.className = 'text locked';
+      t.textContent = "🔒 Can't unlock this message: it was sent with a different key. Pair this phone again from MingChat on your computer.";
+      bubble.append(t);
     }
     if (m.text) {
       const t = document.createElement('div');
@@ -278,6 +336,13 @@ function render() {
     const w = document.createElement('div');
     w.className = 'when';
     w.textContent = when(m.time);
+    if (m.plain) {
+      const p = document.createElement('span');
+      p.className = 'plain';
+      p.title = 'Sent before encryption, or by an app without the key: the relay could read it';
+      p.textContent = ' · not encrypted';
+      w.append(p);
+    }
     row.append(bubble, w);
     list.append(row);
   }
@@ -309,16 +374,19 @@ function showScreen(name) {
 
 function wireTopicForm(form, onSaved) {
   const topic = form.querySelector('[name=topic]');
+  const key = form.querySelector('[name=key]');
   const server = form.querySelector('[name=server]');
   const hint = form.querySelector('.warn');
   const save = form.querySelector('[type=submit]');
   const check = () => {
-    const p = topicProblem(topic.value.trim());
-    hint.textContent = topic.value.trim() ? p || '' : '';
+    const tp = topicProblem(topic.value.trim());
+    const kp = keyProblem(key.value.trim());
+    hint.textContent = (topic.value.trim() && tp) || (key.value.trim() && kp) || '';
     hint.hidden = !hint.textContent;
-    save.disabled = !!p;
+    save.disabled = !!(tp || kp);
   };
   topic.addEventListener('input', check);
+  key.addEventListener('input', check);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nextServer = (server.value.trim() || DEFAULT_SERVER).replace(/\/+$/, '');
@@ -328,6 +396,7 @@ function wireTopicForm(form, onSaved) {
     if (changed && state.topic) await unregisterPush();
     state.server = nextServer;
     state.topic = nextTopic;
+    state.key = key.value.trim();
     if (changed) {
       state.msgs = [];
       await saveMsgs();
@@ -336,9 +405,10 @@ function wireTopicForm(form, onSaved) {
     showError('');
     onSaved();
   });
-  return () => {
-    topic.value = state.topic;
-    server.value = state.server;
+  return (fill = {}) => {
+    topic.value = fill.topic ?? state.topic;
+    key.value = fill.key ?? state.key;
+    server.value = fill.server ?? state.server;
     check();
   };
 }
@@ -356,11 +426,12 @@ async function startChat() {
 async function main() {
   await load();
 
-  // A link from the computer can carry the topic: …/app/#t=<topic>. Read it, then take it out of the address.
-  const fromLink = new URLSearchParams(location.hash.slice(1)).get('t');
-  if (fromLink && !topicProblem(fromLink) && fromLink !== state.topic) {
-    $('#setup [name=topic]').value = fromLink;
-  }
+  // The pairing link from the computer: …/app/#t=<topic>&k=<key>[&s=<server>]. Read it, then take it out of the
+  // address (the part after # never reaches a server, but it shouldn't sit in the history either).
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const link = { topic: hash.get('t') || undefined, key: hash.get('k') || undefined, server: hash.get('s') || undefined };
+  const fromLink = !!(link.topic || link.key);
+  const linkDiffers = fromLink && (link.topic !== state.topic || link.key !== state.key || (link.server && link.server !== state.server));
   if (location.hash || location.search) history.replaceState(null, '', location.pathname);
 
   const fillSetup = wireTopicForm($('#setup form'), startChat);
@@ -429,11 +500,15 @@ async function main() {
   });
   navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'inbox' && drainInbox());
 
-  if (state.topic) await startChat();
+  const needsKey = state.topic && keyProblem(state.key);
+  if (state.topic && !needsKey && !linkDiffers) await startChat();
   else {
-    fillSetup();
-    if (fromLink) $('#setup [name=topic]').value = fromLink;
-    $('#setup [name=topic]').dispatchEvent(new Event('input'));
+    fillSetup(fromLink ? link : {});
+    const notice = $('#setup .notice');
+    notice.textContent = needsKey && !fromLink
+      ? 'MingChat now encrypts your messages. Pair this phone once: open the pairing link or scan the code from MingChat on your computer.'
+      : '';
+    notice.hidden = !notice.textContent;
     showScreen('setup');
   }
 }

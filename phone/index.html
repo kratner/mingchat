@@ -19,13 +19,18 @@
   <section id="setup" class="screen" hidden>
     <header><span class="title">MingChat</span><span class="han">明聊</span></header>
     <form class="form">
-      <p>Messages and screenshots between this phone and MingChat on your computer.</p>
+      <p>Messages and screenshots between this phone and MingChat on your computer, end-to-end encrypted.</p>
+      <p class="hint notice" hidden></p>
+      <p class="hint">On your computer: MingChat → ⚙︎ → <b>Pair a phone</b> → <b>Show code</b>. Scan the code with this
+        phone's camera, or open the pairing link here. It fills in the two boxes below; then tap Start.</p>
       <label>Private topic
         <input name="topic" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ming-…">
       </label>
+      <label>Key
+        <input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="43 characters">
+      </label>
       <p class="hint warn" hidden></p>
-      <p class="hint">On your computer: MingChat → ⚙ Settings → <b>Copy topic</b>, then paste it here. The topic is the
-        only key, so keep it to yourself.</p>
+      <p class="hint">The key locks your messages so the relay can't read them. Keep the topic and the key to yourself.</p>
       <details>
         <summary>Relay server</summary>
         <label>Server<input name="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -63,8 +68,12 @@
       <label>Private topic
         <input name="topic" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
+      <label>Key
+        <input name="key" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
       <p class="hint warn" hidden></p>
-      <p class="hint">The same topic as MingChat on your computer. Changing it starts a new thread here.</p>
+      <p class="hint">The same topic and key as MingChat on your computer (easiest: open its pairing link again).
+        Changing the topic starts a new thread here.</p>
       <label>Relay server<input name="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <button class="primary" type="submit">Save</button>
       <hr>

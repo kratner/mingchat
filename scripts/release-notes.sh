@@ -26,18 +26,19 @@ cat <<'NOTES'
 
 ## Set up your phone
 
-Until the MingChat phone app exists, the free **ntfy** app is the phone side.
+MingChat for the phone is a web app you install from Chrome. Messages are end-to-end encrypted, so the phone needs
+the key once.
 
-1. **Android:** install [ntfy from Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy) (or
-   F-Droid). **iPhone:** [ntfy from the App Store](https://apps.apple.com/app/ntfy/id1625396347) (text only; it
-   can't send pictures).
-2. On the Mac, open MingChat's panel and click **⚙︎**. It shows your private topic name.
-3. In ntfy, tap **+**, type that topic name exactly, leave the server as ntfy.sh, and tap **Subscribe**.
-4. **Android, to see pictures in the app:** ntfy → Settings → **Auto download attachments** → on.
-5. **Test it:** type a message in MingChat on the Mac; your phone should buzz.
+1. On the computer, open MingChat's panel and click **⚙︎** → **Pair a phone** → **Show code**.
+2. Scan the QR code with your phone's camera (or send yourself the **pairing link**) and open it in Chrome. Tap
+   **Start**.
+3. Chrome menu (⋮) → **Add to Home screen** → **Install**, then tap **Turn on notifications** in MingChat.
+4. **Test it:** type a message in MingChat on the computer; your phone should buzz.
 
-Sending from the phone: open the topic in ntfy and type a message. **Android, for a picture or screenshot:** tap
-**Share** on it, choose **ntfy**, pick your topic.
+Sending from the phone: type in the app, tap **＋** for a photo, or on any screenshot tap **Share → MingChat**.
 
-Keep the topic name private: anyone who knows it can read and post.
+**Upgrading from 0.1:** the ntfy app can't read encrypted messages. Pair MingChat for the phone as above and
+unsubscribe the ntfy app from your topic. Messages from before the upgrade show as *not encrypted*.
+
+Keep the pairing code to yourself: it holds the key.
 NOTES

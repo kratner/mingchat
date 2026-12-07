@@ -1,8 +1,10 @@
 // MingChat: short messages and screenshots between the Mac and the phone, from the menu bar.
 //
-// v0.1 relays through ntfy (ntfy.sh by default) on one private topic, the same one the `phone` command uses, so
-// the ntfy Android app is the phone side until MingChat for Android exists. Messages from the Mac carry the
-// `computer` tag (or the title "From Mac", as `phone` sends); everything else on the topic came from the phone.
+// It relays through ntfy (ntfy.sh by default) on one private topic, the same one the `phone` command uses. Since
+// v0.2 every message is end-to-end encrypted (seal.rs, format "mc1"): the relay carries only ciphertext, and the
+// phone side is MingChat for the phone (phone/), paired with the key by link or QR code. Plain-text messages
+// (from before v0.2) still show for one release, marked "not encrypted"; for those, the `computer` tag or the
+// title "From Mac" says they came from this side.
 //
 // Rust owns the network and the history so the listener keeps running while the panel is hidden; the panel
 // (src/App.tsx) only renders what it's sent and calls the commands below.
@@ -31,6 +33,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Notify;
 
 mod hub;
+mod seal;
 
 /// The Four Ounces hub (kratner/fourounces-hub): while it runs, MingChat's own icon is hidden and the panel opens
 /// under the hub's icon instead.
@@ -90,6 +93,9 @@ pub struct Attachment {
     pub file: Option<String>,
     /// ntfy's URL; ntfy.sh keeps attachments only a few hours, so the local copy is what lasts.
     pub url: Option<String>,
+    /// The file at `url` is encrypted (mc1.bin); the local copy is the unlocked file.
+    #[serde(default)]
+    pub sealed: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -99,12 +105,21 @@ pub struct Msg {
     pub out: bool,
     pub text: String,
     pub attachment: Option<Attachment>,
+    /// Came as plain text, not encrypted (before v0.2, or a sender without the key).
+    #[serde(default)]
+    pub plain: bool,
+    /// Encrypted, but not with our key (or changed on the way): there's nothing to show.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Config {
     server: String,
     topic: String,
+    /// The mc1 key shared with the phone (seal.rs). Made on first run of v0.2.
+    #[serde(default)]
+    key: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -166,19 +181,55 @@ fn text_of(m: &NtfyMsg) -> String {
     }
 }
 
-fn to_msg(m: &NtfyMsg) -> Msg {
-    Msg {
-        id: m.id.clone(),
-        time: m.time,
-        out: is_from_mac(m),
-        text: text_of(m),
-        attachment: m.attachment.as_ref().map(|a| Attachment {
-            name: a.name.clone(),
-            mime: a.mime.clone(),
-            file: None,
-            url: a.url.clone(),
-        }),
+/// An ntfy message → the thread's message, unlocked with `key` when it's encrypted.
+fn decode(m: &NtfyMsg, key: &str) -> Msg {
+    let raw = m.message.clone().unwrap_or_default();
+    let mut msg = Msg { id: m.id.clone(), time: m.time, out: is_from_mac(m), text: String::new(), attachment: None, plain: false, locked: false };
+    if seal::is_sealed(&raw) {
+        match seal::open(key, &raw) {
+            Ok(e) => {
+                msg.out = e.is_from_computer();
+                msg.text = e.text;
+                msg.attachment = m.attachment.as_ref().map(|a| Attachment {
+                    name: e.name.clone().unwrap_or_else(|| "file".into()),
+                    mime: e.mime.clone(),
+                    file: None,
+                    url: a.url.clone(),
+                    sealed: true,
+                });
+            }
+            Err(_) => msg.locked = true,
+        }
+        return msg;
     }
+    msg.plain = true;
+    msg.text = text_of(m);
+    msg.attachment = m.attachment.as_ref().map(|a| Attachment {
+        name: a.name.clone(),
+        mime: a.mime.clone(),
+        file: None,
+        url: a.url.clone(),
+        sealed: false,
+    });
+    msg
+}
+
+/// A file type from the name, for the envelope (the phone shows pictures inline by it).
+fn mime_of(name: &str) -> Option<String> {
+    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
+    let m = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        _ => return None,
+    };
+    Some(m.into())
 }
 
 pub fn first_link(text: &str) -> Option<String> {
@@ -206,19 +257,49 @@ fn media_path(app: &AppHandle, id: &str, name: &str) -> PathBuf {
 
 fn load_config(app: &AppHandle) -> Config {
     let path = data_dir(app).join("config.json");
-    if let Ok(c) = fs::read_to_string(&path).map_err(|_| ()).and_then(|s| serde_json::from_str(&s).map_err(|_| ())) {
-        return c;
+    let mut c: Config = match fs::read_to_string(&path).map_err(|_| ()).and_then(|s| serde_json::from_str(&s).map_err(|_| ())) {
+        Ok(c) => c,
+        Err(()) => {
+            // First run: share the `phone` command's topic if this Mac has one, else make a new private one.
+            let home = std::env::var("HOME").unwrap_or_default();
+            let topic = fs::read_to_string(format!("{home}/.config/phone/topic"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(new_topic);
+            Config { server: "https://ntfy.sh".into(), topic, key: String::new() }
+        }
+    };
+    if seal::key_problem(&c.key).is_some() {
+        // First run of v0.2 (or a damaged key): a new key, so the phone needs pairing.
+        c.key = seal::new_key();
+        let _ = fs::write(&path, serde_json::to_string_pretty(&c).unwrap());
     }
-    // First run: share the `phone` command's topic if this Mac has one, else make a new private one.
-    let home = std::env::var("HOME").unwrap_or_default();
-    let topic = fs::read_to_string(format!("{home}/.config/phone/topic"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(new_topic);
-    let c = Config { server: "https://ntfy.sh".into(), topic };
-    let _ = fs::write(&path, serde_json::to_string_pretty(&c).unwrap());
+    share_key_with_phone_command(&c);
     c
+}
+
+/// The `phone` command encrypts with the same key, kept in ~/.config/phone/key, when its topic is ours.
+fn share_key_with_phone_command(c: &Config) {
+    let Ok(home) = std::env::var("HOME") else { return };
+    let dir = std::path::Path::new(&home).join(".config/phone");
+    if fs::read_to_string(dir.join("topic")).map(|t| t.trim() == c.topic).unwrap_or(false) {
+        let _ = write_private(&dir.join("key"), &format!("{}\n", c.key));
+    }
+}
+
+/// Writes a file only this user can read (the key is a secret).
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if fs::read_to_string(path).map(|s| s == text).unwrap_or(false) {
+        return Ok(());
+    }
+    fs::write(path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 /// A fresh private topic: "ming-" + 20 random letters and digits from the OS's random source (about 103 bits).
@@ -269,6 +350,23 @@ fn follow_topic(path: &std::path::Path, old: &str, new: &str) -> std::io::Result
 #[tauri::command]
 fn random_topic() -> String {
     new_topic()
+}
+
+#[tauri::command]
+fn random_key() -> String {
+    seal::new_key()
+}
+
+/// The pairing link as a QR code (SVG), for the phone's camera.
+#[tauri::command]
+fn pair_qr(link: String) -> Result<String, String> {
+    let code = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::M).map_err(|e| e.to_string())?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(200, 200)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build())
 }
 
 fn load_history(app: &AppHandle) -> Vec<Msg> {
@@ -347,8 +445,17 @@ async fn download(app: &AppHandle, msg: &mut Msg) {
     let path = media_path(app, &msg.id, &att.name);
     if !path.exists() {
         let client = app.state::<Chat>().client.clone();
-        let Ok(resp) = client.get(&url).send().await else { return };
+        let Ok(resp) = client.get(&url).send().await.and_then(|r| r.error_for_status()) else { return };
         let Ok(bytes) = resp.bytes().await else { return };
+        let bytes = if att.sealed {
+            let key = app.state::<Chat>().config.lock().unwrap().key.clone();
+            match seal::open_file(&key, &bytes) {
+                Ok(b) => b,
+                Err(_) => return,
+            }
+        } else {
+            bytes.to_vec()
+        };
         if fs::write(&path, &bytes).is_err() {
             return;
         }
@@ -361,7 +468,8 @@ async fn on_line(app: &AppHandle, line: &[u8]) {
     if m.event != "message" {
         return;
     }
-    let mut msg = to_msg(&m);
+    let key = app.state::<Chat>().config.lock().unwrap().key.clone();
+    let mut msg = decode(&m, &key);
     let known = {
         let chat = app.state::<Chat>();
         let inner = chat.inner.lock().unwrap();
@@ -372,7 +480,9 @@ async fn on_line(app: &AppHandle, line: &[u8]) {
     }
     download(app, &mut msg).await;
     let incoming = !msg.out;
-    let body = if !msg.text.is_empty() {
+    let body = if msg.locked {
+        "🔒 A message this computer can't unlock. Pair your phone again (⚙︎ → Pair a phone).".to_string()
+    } else if !msg.text.is_empty() {
         msg.text.clone()
     } else {
         msg.attachment.as_ref().map(|a| format!("📎 {}", a.name)).unwrap_or_default()
@@ -458,46 +568,65 @@ async fn publish(app: &AppHandle, req: reqwest::RequestBuilder) -> Result<NtfyMs
     resp.json::<NtfyMsg>().await.map_err(|e| format!("odd reply from the relay: {e}"))
 }
 
+/// ntfy keeps a message up to 4096 bytes and turns a longer one into a file; a sealed message longer than this is
+/// sent as an encrypted message.txt instead, so it stays readable.
+const MAX_SEALED: usize = 4000;
+/// Captions ride in the Message header, so keep them well inside ntfy's limit too.
+const MAX_CAPTION: usize = 1000;
+
+fn key_of(app: &AppHandle) -> String {
+    app.state::<Chat>().config.lock().unwrap().key.clone()
+}
+
 #[tauri::command]
 async fn send_text(app: AppHandle, text: String) -> Result<Msg, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err("nothing to send".into());
     }
-    let client = app.state::<Chat>().client.clone();
-    let mut req = client.post(topic_url(&app)).body(text.clone());
-    if let Some(link) = first_link(&text) {
-        // Tapping the notification opens the link; the button does the same.
-        req = req.header("Click", link.clone()).header("Actions", format!("view, Open link, {link}"));
+    let sealed = seal::seal(&key_of(&app), &seal::Envelope::from_computer(text.clone()))?;
+    if sealed.len() > MAX_SEALED {
+        let mut msg = send_data(&app, "message.txt".into(), text.clone().into_bytes(), Some("Long message, in the file".into())).await?;
+        msg.text = text;
+        return Ok(msg);
     }
-    let m = publish(&app, req).await?;
-    let mut msg = to_msg(&m);
-    msg.out = true;
-    msg.text = text;
+    // No Click header: the link is inside the encrypted message, and the phone app opens it from there.
+    let client = app.state::<Chat>().client.clone();
+    let m = publish(&app, client.post(topic_url(&app)).body(sealed)).await?;
+    let msg = Msg { id: m.id, time: m.time, out: true, text, attachment: None, plain: false, locked: false };
     add(&app, msg.clone());
     Ok(msg)
 }
 
 async fn send_data(app: &AppHandle, name: String, bytes: Vec<u8>, caption: Option<String>) -> Result<Msg, String> {
     let name = safe_name(&name);
+    let key = key_of(app);
+    let caption: String = caption.unwrap_or_default().trim().chars().take(MAX_CAPTION).collect();
+    let envelope = seal::Envelope { name: Some(name.clone()), mime: mime_of(&name), ..seal::Envelope::from_computer(caption.clone()) };
     let client = app.state::<Chat>().client.clone();
-    let mut req = client.put(topic_url(app)).header("Filename", name.clone()).body(bytes.clone());
-    if let Some(c) = caption.as_ref().filter(|c| !c.trim().is_empty()) {
-        // Headers are ASCII-only in practice; ntfy decodes RFC 2047 for anything else.
-        let encoded = format!("=?UTF-8?B?{}?=", base64::engine::general_purpose::STANDARD.encode(c.trim()));
-        req = req.header("Message", encoded);
-    }
+    let req = client
+        .put(topic_url(app))
+        .header("Filename", seal::FILE_NAME)
+        .header("Message", seal::seal(&key, &envelope)?)
+        .body(seal::seal_file(&key, &bytes)?);
     let m = publish(app, req).await?;
-    let mut msg = to_msg(&m);
-    msg.out = true;
-    if let Some(c) = caption {
-        msg.text = c.trim().to_string();
-    }
-    let path = media_path(app, &msg.id, &name);
+    let path = media_path(app, &m.id, &name);
     let _ = fs::write(&path, &bytes);
-    if let Some(att) = msg.attachment.as_mut() {
-        att.file = Some(path.to_string_lossy().into_owned());
-    }
+    let msg = Msg {
+        id: m.id.clone(),
+        time: m.time,
+        out: true,
+        text: caption,
+        attachment: Some(Attachment {
+            name,
+            mime: envelope.mime,
+            file: Some(path.to_string_lossy().into_owned()),
+            url: m.attachment.as_ref().and_then(|a| a.url.clone()),
+            sealed: true,
+        }),
+        plain: false,
+        locked: false,
+    };
     add(app, msg.clone());
     Ok(msg)
 }
@@ -523,6 +652,7 @@ struct Snapshot {
     connected: bool,
     server: String,
     topic: String,
+    key: String,
     hotkey: &'static str,
     detached: bool,
 }
@@ -537,13 +667,14 @@ fn snapshot(app: AppHandle) -> Snapshot {
         connected: inner.connected,
         server: cfg.server.clone(),
         topic: cfg.topic.clone(),
+        key: cfg.key.clone(),
         hotkey: HOTKEY,
         detached: DETACHED.load(Ordering::SeqCst),
     }
 }
 
 #[tauri::command]
-fn set_config(app: AppHandle, server: String, topic: String) -> Result<(), String> {
+fn set_config(app: AppHandle, server: String, topic: String, key: String) -> Result<(), String> {
     let server = server.trim().trim_end_matches('/').to_string();
     let topic = topic.trim().to_string();
     if !(server.starts_with("https://") || server.starts_with("http://")) {
@@ -552,12 +683,17 @@ fn set_config(app: AppHandle, server: String, topic: String) -> Result<(), Strin
     if let Some(problem) = topic_problem(&topic) {
         return Err(problem);
     }
+    let key = key.trim().to_string();
+    if let Some(problem) = seal::key_problem(&key) {
+        return Err(problem);
+    }
     let old_topic = app.state::<Chat>().config.lock().unwrap().topic.clone();
-    let c = Config { server, topic };
+    let c = Config { server, topic, key };
     fs::write(data_dir(&app).join("config.json"), serde_json::to_string_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
     if let Ok(home) = std::env::var("HOME") {
         let _ = follow_topic(&std::path::Path::new(&home).join(".config/phone/topic"), &old_topic, &c.topic);
     }
+    share_key_with_phone_command(&c);
     let chat = app.state::<Chat>();
     *chat.config.lock().unwrap() = c;
     chat.reconnect.notify_waiters();
@@ -811,7 +947,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            snapshot, send_text, send_file, send_bytes, set_config, random_topic, open_link, open_media, hide_panel, set_detached
+            snapshot, send_text, send_file, send_bytes, set_config, random_topic, random_key, pair_qr, open_link, open_media, hide_panel, set_detached
         ])
         .setup(|app| {
             // A menu-bar app: no Dock icon, no app menu.
@@ -875,7 +1011,42 @@ mod tests {
         let mac = parse(r#"{"id":"a","time":1,"event":"message","message":"hi","tags":["computer"]}"#);
         let phone_cmd = parse(r#"{"id":"b","time":1,"event":"message","message":"hi","title":"From Mac"}"#);
         let phone = parse(r#"{"id":"c","time":1,"event":"message","message":"hi"}"#);
-        assert!(to_msg(&mac).out && to_msg(&phone_cmd).out && !to_msg(&phone).out);
+        let k = seal::new_key();
+        assert!(decode(&mac, &k).out && decode(&phone_cmd, &k).out && !decode(&phone, &k).out);
+        assert!(decode(&phone, &k).plain);
+    }
+
+    #[test]
+    fn sealed_messages_unlock_with_our_key_only() {
+        let k = seal::new_key();
+        let mut e = seal::Envelope { v: 1, from: "phone".into(), text: "see https://a.b/c".into(), name: None, mime: None };
+        let body = seal::seal(&k, &e).unwrap();
+        // The relay's tag doesn't decide direction for a sealed message: the envelope does.
+        let line = serde_json::json!({"id":"e","time":2,"event":"message","message":body,"tags":["computer"]}).to_string();
+        let msg = decode(&parse(&line), &k);
+        assert!(!msg.out && !msg.plain && !msg.locked);
+        assert_eq!(msg.text, "see https://a.b/c");
+        let other = decode(&parse(&line), &seal::new_key());
+        assert!(other.locked && other.text.is_empty());
+        // A file: the real name and type come from the envelope, not ntfy's mc1.bin.
+        e.name = Some("shot.png".into());
+        e.mime = Some("image/png".into());
+        e.text = String::new();
+        let line = serde_json::json!({"id":"f","time":3,"event":"message","message":seal::seal(&k, &e).unwrap(),
+            "attachment":{"name":"mc1.bin","type":"application/octet-stream","url":"https://ntfy.sh/file/f.bin"}}).to_string();
+        let att = decode(&parse(&line), &k).attachment.unwrap();
+        assert_eq!((att.name.as_str(), att.mime.as_deref(), att.sealed), ("shot.png", Some("image/png"), true));
+        assert_eq!(mime_of("a.JPG").as_deref(), Some("image/jpeg"));
+        assert_eq!(mime_of("noext"), None);
+    }
+
+    #[test]
+    fn old_history_without_the_new_fields_still_loads() {
+        let h: History = serde_json::from_str(r#"{"msgs":[{"id":"a","time":1,"out":true,"text":"hi",
+            "attachment":{"name":"x.png","mime":"image/png","file":null,"url":null}}]}"#).unwrap();
+        assert!(!h.msgs[0].plain && !h.msgs[0].attachment.as_ref().unwrap().sealed);
+        let c: Config = serde_json::from_str(r#"{"server":"https://ntfy.sh","topic":"ming-abc"}"#).unwrap();
+        assert!(seal::key_problem(&c.key).is_some());
     }
 
     #[test]
@@ -884,7 +1055,7 @@ mod tests {
             r#"{"id":"d","time":1,"event":"message","message":"You received a file: shot.png",
                "attachment":{"name":"shot.png","type":"image/png","url":"https://ntfy.sh/file/d.png"}}"#,
         );
-        let msg = to_msg(&m);
+        let msg = decode(&m, &seal::new_key());
         assert_eq!(msg.text, "");
         assert_eq!(msg.attachment.unwrap().mime.as_deref(), Some("image/png"));
     }

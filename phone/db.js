@@ -4,6 +4,8 @@
 //   inbox   messages a push delivered while the app was closed; the page merges and clears them
 //   shares  what Android's share sheet handed over, until the page sends it
 
+import { isSealed, open as unseal } from './seal.js';
+
 const NAME = 'mingchat';
 const STORES = ['kv', 'inbox', 'shares'];
 
@@ -49,6 +51,7 @@ export const clear = (store) => run(store, 'readwrite', (s) => s.clear());
 
 // ---- shared message logic (page + worker) ----
 
+
 /** The desktop app tags what it sends `computer`; the `phone` command titles it "From Mac". Everything else is ours. */
 export const fromComputer = (m) => (m.tags || []).includes('computer') || m.title === 'From Mac';
 
@@ -63,7 +66,7 @@ export function textOf(m) {
   return m.attachment && t === `You received a file: ${m.attachment.name}` ? '' : t;
 }
 
-/** An ntfy message → what the thread keeps. `mine` = sent from this phone's side. */
+/** A plain-text ntfy message (from before encryption) → what the thread keeps, marked `plain`. */
 export function toMsg(m) {
   return {
     id: m.id,
@@ -72,5 +75,27 @@ export function toMsg(m) {
     text: textOf(m),
     click: m.click || null,
     att: m.attachment ? { name: m.attachment.name, mime: m.attachment.type || '', url: m.attachment.url } : null,
+    plain: true,
   };
+}
+
+/**
+ * Any ntfy message → what the thread keeps. `mine` = sent from this phone's side. Encrypted messages are unlocked
+ * with `key`; one that won't unlock is kept as `locked` (sent with another key). Plain text is kept as `plain`.
+ */
+export async function decode(m, key) {
+  if (!isSealed(m.message)) return toMsg(m);
+  try {
+    const e = await unseal(key, m.message);
+    return {
+      id: m.id,
+      time: m.time,
+      mine: e.from === 'phone',
+      text: e.text,
+      click: null,
+      att: m.attachment ? { name: e.name || 'file', mime: e.mime || '', url: m.attachment.url, sealed: true } : null,
+    };
+  } catch {
+    return { id: m.id, time: m.time, mine: !fromComputer(m), text: '', click: null, att: null, locked: true };
+  }
 }

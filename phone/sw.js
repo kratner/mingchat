@@ -1,14 +1,15 @@
 // FILE: phone/sw.js
 // MingChat phone app service worker:
-//  - push: ntfy.sh Web Push delivers each message on the topic; messages from the computer become notifications
-//    (tap opens the link if there is one, else the app) and are kept in the inbox for the page.
+//  - push: ntfy.sh Web Push delivers each message on the topic; it's unlocked here with the key (seal.js), and
+//    messages from the computer become notifications (tap opens the link if there is one, else the app) and are
+//    kept in the inbox for the page.
 //  - share target: Android's share sheet POSTs to ./share; the files and text are kept and the app sends them.
-//  - app shell: cached so the app opens offline; pictures from ntfy are cached because ntfy.sh drops them after
-//    a few hours.
-import { all, firstLink, fromComputer, put, textOf, toMsg } from './db.js';
+//  - app shell: cached so the app opens offline; attachments from ntfy (still encrypted) are cached because
+//    ntfy.sh drops them after a few hours. The page unlocks them.
+import { all, decode, firstLink, get, put } from './db.js';
 
-const VERSION = 'mingchat-phone-v1';
-const SHELL = ['./', './index.html', './app.js', './db.js', './app.css', './tokens.css', './manifest.webmanifest',
+const VERSION = 'mingchat-phone-v2';
+const SHELL = ['./', './index.html', './app.js', './db.js', './seal.js', './app.css', './tokens.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/badge-96.png'];
 const MEDIA = 'mingchat-media';
 const MEDIA_KEEP = 300;
@@ -114,26 +115,32 @@ async function onPush(data) {
     return;
   }
 
-  await put(m.id, toMsg(m), 'inbox');
+  const key = (await get('settings'))?.key || '';
+  const msg = await decode(m, key);
+  await put(m.id, msg, 'inbox');
   for (const w of windows) w.postMessage({ type: 'inbox' });
 
-  if (!fromComputer(m)) {
+  if (msg.mine) {
     // Our own message coming back. The app is normally open when we send; if not (a share), stay quiet.
     if (!looking) await quiet();
     return;
   }
   if (looking) return; // the open thread shows it
 
-  const text = textOf(m);
-  const att = m.attachment;
-  const link = m.click || firstLink(text);
+  const text = msg.text;
+  const att = msg.att;
+  const link = msg.click || firstLink(text);
   const unread = (await all('inbox')).filter((x) => !x.mine).length;
   if (self.navigator.setAppBadge) self.navigator.setAppBadge(unread).catch(() => {});
+  // An encrypted picture can't go in the notification itself (it's unlocked in the app), so it's named instead.
+  const body = msg.locked
+    ? "🔒 A message this phone can't unlock. Pair it again from MingChat on your computer."
+    : text || (att ? `${/^image\//.test(att.mime) ? '🖼️' : '📎'} ${att.name}` : '');
   await self.registration.showNotification('MingChat', {
-    body: text || (att ? `📎 ${att.name}` : ''),
+    body,
     icon: './icons/icon-192.png',
     badge: './icons/badge-96.png',
-    image: att && /^image\//.test(att.type || '') ? att.url : undefined,
+    image: att && !att.sealed && /^image\//.test(att.mime || '') ? att.url : undefined,
     tag: m.id,
     timestamp: m.time * 1000,
     data: { link, open: './' },

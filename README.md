@@ -1,6 +1,7 @@
 # MingChat
 
-Short messages and screenshots between your Mac or PC and your phone, from the menu bar or tray. A Four Ounces tool: free, MIT.
+Short messages and screenshots between your Mac or PC and your phone, from the menu bar or tray, end-to-end
+encrypted. A Four Ounces tool: free, MIT.
 
 明 (*míng*), "bright, clear": the family's character (MingTab, MingDesk, MingShot). Say it once, clearly, and it's
 on the other screen.
@@ -27,9 +28,9 @@ release notes walk through opening it the first time.
 **MingChat for the phone** is a web app you install from Chrome: open
 **[fourounces.live/mingchat/app](https://fourounces.live/mingchat/app/)** on your phone.
 
-1. On the computer: MingChat → **⚙︎** → **Copy topic**. Get it to the phone (or open the app from a link of the form
-   `https://fourounces.live/mingchat/app/#t=<your topic>`, which fills it in).
-2. On the phone, paste the topic and tap **Start**.
+1. On the computer: MingChat → **⚙︎** → **Pair a phone** → **Show code**.
+2. Scan the QR code with the phone's camera (or send yourself the **pairing link**) and open it in Chrome. It fills
+   in the topic and the key; tap **Start**.
 3. Chrome menu (⋮) → **Add to Home screen** → **Install**. Installed, MingChat shows in Android's **Share** sheet.
 4. Tap **Turn on notifications** and allow them. Messages from the computer then arrive even with the app closed;
    tapping one with a link opens the link.
@@ -43,12 +44,39 @@ Safari for notifications, and iOS has no share target for web apps.
 The app is in `phone/` (plain HTML/JS, no build). `scripts/publish-phone.sh` copies it into the Four Ounces site,
 then `scripts/deploy-site.sh` in four-ounces-brand publishes it.
 
-**Or the ntfy app** (the earlier way, still works): install ntfy ([Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy)
-/ [App Store](https://apps.apple.com/app/ntfy/id1625396347)), tap **+**, type the topic exactly, keep ntfy.sh, Subscribe.
-Use one or the other on a phone, or you'll get every notification twice.
+**The ntfy app no longer works as the phone side** (since 0.2): it can't read encrypted messages. If you used it,
+unsubscribe it from the topic and use MingChat for the phone instead.
 
-The topic is the only key: anyone who knows it can read and post. MingChat makes a random one on first run, or
-reuses `~/.config/phone/topic` if this Mac has one (the `phone` command).
+## Encryption
+
+Since 0.2 every message and file is end-to-end encrypted: the relay (ntfy.sh) carries only scrambled text and
+scrambled files. The computer and the phone share one random 256-bit key, made by MingChat on the computer and
+handed to the phone by the pairing link or its QR code. The key sits after the `#` in the link, which browsers
+never send to a server, and the phone app takes it out of the address once it has read it.
+
+Format "mc1" (`phone/seal.js` and `src-tauri/src/seal.rs`, kept in step by a shared test vector):
+
+- ntfy's message field is `mc1:` + base64url(12-byte nonce ‖ AES-256-GCM ciphertext), additional data `mingchat1`.
+  Inside is `{ "v": 1, "from": "computer" | "phone", "text": …, "name"?: …, "mime"?: … }`.
+- A file is uploaded as `mc1.bin`: nonce ‖ AES-256-GCM(file bytes), additional data `mingchat1-file`. Its real name
+  and type are in the message's envelope.
+- Links ride inside the message: no `Click` header, so the relay never sees them.
+
+**What the relay still sees:** the topic, when each message was sent, its size, and the `computer` / `phone` tag.
+Anyone with the topic can still post to it, but without the key they can't read anything, and what they post shows
+as **not encrypted** (this release) or is refused (the next one). A private relay that hides the rest is planned
+(PLAN.md, M4b).
+
+**Keep both the topic and the key to yourself.** ⚙︎ → **New key** makes a fresh key (then pair the phone again);
+**New random topic** a fresh topic. MingChat makes a random topic on first run, or reuses `~/.config/phone/topic`
+if this Mac has one.
+
+## The `phone` command
+
+`phone "text"`, `phone -f shot.png [caption]`, `echo text | phone`, or `phone` alone for the clipboard: sends to the
+phone from a terminal, encrypted like everything else. `scripts/install-phone-command.sh` installs it as
+`~/.local/bin/phone` (it runs `cli/phone.mjs` from this clone with Node). It reads the topic from
+`~/.config/phone/topic` and the key from `~/.config/phone/key`, which MingChat writes when the two topics match.
 
 ## Releases
 
@@ -63,10 +91,12 @@ repo once (MingDesk's `scripts/set-release-secrets.sh`, with the repo name chang
     npm install
     npm run app            # build/MingChat.app (universal, macOS 10.14+), signed with "MingDesk Dev" if present
     npm run app -- --open  # build and open
-    npm test               # Rust unit tests
+    npm test               # Rust unit tests + the mc1 format check (phone-tests/seal.test.mjs)
+    npm run test:phone     # the phone app and the phone command end to end, on ntfy.sh with a throwaway topic
     npm run icons          # regenerate icons from branding/mingchat.svg
 
-Data lives in `~/Library/Application Support/live.fourounces.mingchat/` (config.json, history.json, media/).
+Data lives in `~/Library/Application Support/live.fourounces.mingchat/` (config.json with the topic and key,
+history.json, media/).
 
 ## Detach into a window
 

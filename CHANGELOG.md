@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0 (2026-12-07): end-to-end encryption
+
+- **Every message and file is end-to-end encrypted** (AES-256-GCM, format "mc1"). The relay (ntfy.sh) carries only
+  scrambled text and scrambled files: it no longer sees your words, your links, file names or pictures. It still
+  sees the topic, when something was sent, roughly how big it is, and whether it came from the computer or the phone.
+- **Pair your phone once:** ⚙︎ → **Pair a phone** → **Show code**. Scan the QR code with the phone's camera (or send
+  yourself the pairing link) and tap Start in MingChat for the phone. The key travels after the `#` in the link,
+  which browsers never send to a server.
+- **New key** in Settings makes a fresh key; pair the phone again afterwards.
+- **The ntfy Android app no longer works as the phone side:** it can't read encrypted messages. Use MingChat for
+  the phone at fourounces.live/mingchat/app/, and unsubscribe the ntfy app from the topic.
+- Plain-text messages (from before 0.2, or from something without the key) still show for this release, marked
+  **not encrypted**. The next release refuses them.
+- A message that won't unlock (sent with a different key) shows as locked instead of as gibberish.
+- The `phone` command encrypts too (`cli/phone.mjs`; `scripts/install-phone-command.sh` installs it). MingChat puts
+  the key in `~/.config/phone/key` when the `phone` command's topic is the same as its own.
+- Text longer than about 3,000 characters goes as an encrypted `message.txt` file (ntfy turns long messages into
+  files anyway).
+
 ## 0.1.4 (2026-12-07)
 
 - **About MingChat** in the menu-bar / tray icon's menu (and Four Ounces' menu), and from Settings: shows the

@@ -66,3 +66,7 @@ header { display: flex; align-items: center; gap: 8px; padding: calc(10px + env(
 .hint.small { font-size: 12px; }
 .hint a { color: var(--fo-gold-ink); }
 #forget { align-self: flex-start; }
+/* v0.2: encryption */
+.hint.notice { color: var(--fo-warning); }
+.when .plain { color: var(--fo-warning); }
+.text.locked { font-style: italic; opacity: 0.8; }
