@@ -681,13 +681,26 @@ fn toggle(app: &AppHandle, rect: Option<Rect>) {
         let scale = w.scale_factor().unwrap_or(1.0);
         let pos = rect.position.to_physical::<f64>(scale);
         let size = rect.size.to_physical::<f64>(scale);
-        let width = w.outer_size().map(|s| s.width as f64).unwrap_or(360.0 * scale);
+        let (width, height) =
+            w.outer_size().map(|s| (s.width as f64, s.height as f64)).unwrap_or((360.0 * scale, 520.0 * scale));
+        let gap = 4.0 * scale;
         let mut x = pos.x + size.width / 2.0 - width / 2.0;
-        let y = pos.y + size.height + 4.0 * scale;
+        // macOS: the icon is in the menu bar at the top, so the panel drops below it.
+        let mut y = pos.y + size.height + gap;
         if let Ok(Some(m)) = w.monitor_from_point(pos.x, pos.y) {
-            let left = m.position().x as f64 + 8.0 * scale;
-            let right = m.position().x as f64 + m.size().width as f64 - width - 8.0 * scale;
+            // The work area leaves out the menu bar and the Windows taskbar.
+            let area = m.work_area();
+            let (ax, ay) = (area.position.x as f64, area.position.y as f64);
+            let (aw, ah) = (area.size.width as f64, area.size.height as f64);
+            let left = ax + 8.0 * scale;
+            let right = ax + aw - width - 8.0 * scale;
             x = x.clamp(left, right.max(left));
+            // Windows: the taskbar (and its icon) is usually at the bottom, so open above the icon instead.
+            if y + height > ay + ah {
+                y = pos.y - height - gap;
+            }
+            let bottom = ay + ah - height - 8.0 * scale;
+            y = y.clamp(ay, bottom.max(ay));
         }
         let _ = w.set_position(PhysicalPosition::new(x, y));
     } else {
@@ -704,7 +717,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit MingChat", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
     TrayIconBuilder::with_id(TRAY)
-        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?)
+        // macOS draws the template (black + alpha) in the menu bar's own colour. Elsewhere the image is shown as is,
+        // and black vanished on the dark Windows taskbar, so use the gold accent there.
+        .icon(tauri::image::Image::from_bytes(if cfg!(target_os = "macos") {
+            include_bytes!("../icons/tray-template.png").as_slice()
+        } else {
+            include_bytes!("../icons/tray-windows.png").as_slice()
+        })?)
+        .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("MingChat")
         .menu(&menu)
         // Left-click opens the panel; right-click (or ctrl-click) shows Open / Quit.

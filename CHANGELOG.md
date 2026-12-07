@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-06): Windows fixes
+
+- **Windows:** the panel opens above the tray icon instead of below it, where it ran off the bottom of the screen and
+  hid the message box. It stays inside the screen's work area on any monitor, whichever edge the taskbar is on.
+- **Windows:** the tray icon is gold instead of black, so it shows up on a dark taskbar.
+
 ## 0.1.0 (2026-12-06): Mac preview
 
 - **MingChat for the Mac**: short messages and screenshots between your Mac and your phone, from the menu bar.
