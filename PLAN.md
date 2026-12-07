@@ -32,6 +32,9 @@ Planning: kratner/planning #58.
 - Direction: messages from the Mac carry the `computer` tag (or the title "From Mac", as the `phone` command sends).
 - Icon: two speech bubbles, cream on ochre `#7A4E12` (6.0:1). Provisional; Keith may change the ground.
 - Joins the Four Ounces menu-bar hub when that exists (planning #60).
+- **The phone side stays a web app (Keith, 2026-12-07):** "keep mingchat as a web app for mobile so we don't have
+  to go through any elaborate android and iphone publishing." No native apps or store listings; the installable web
+  app (phone/, fourounces.live/mingchat/app/) is MingChat on the phone.
 - **Encryption (Keith, 2026-12-07, "yes to both, build it as v0.2.0"):** (1) the ntfy Android app is dropped as a
   phone side: it can't read encrypted messages, so the MingChat phone app is the only one. (2) During the switch,
   plain-text messages still show, marked "not encrypted", for one release (v0.2.x); the release after refuses them.
