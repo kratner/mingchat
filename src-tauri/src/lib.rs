@@ -49,7 +49,7 @@ fn start_hub(app: &AppHandle) {
     hub::start(
         "live.fourounces.mingchat",
         "MingChat",
-        vec![("open", "Open MingChat    ⌃⌥M".into()), ("-", String::new()), ("quit", "Quit MingChat".into())],
+        vec![("open", "Open MingChat    ⌃⌥M".into()), ("about", "About MingChat".into()), ("-", String::new()), ("quit", "Quit MingChat".into())],
         move |on| {
             *HUB.lock().unwrap() = if on { Some(None) } else { None };
             let h = a.clone();
@@ -67,6 +67,7 @@ fn start_hub(app: &AppHandle) {
             }
             match cmd.action.as_str() {
                 "open" => toggle(&b, hub_rect()),
+                "about" => about(&b, hub_rect()),
                 "quit" => b.exit(0),
                 _ => {}
             }
@@ -689,6 +690,15 @@ fn hide(app: &AppHandle) {
     }
 }
 
+/// About MingChat: opens the panel (if it isn't open) on its About view, which shows the running version.
+fn about(app: &AppHandle, rect: Option<Rect>) {
+    let open = app.get_webview_window(PANEL).map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
+    if !open {
+        toggle(app, rect);
+    }
+    let _ = app.emit("chat:about", ());
+}
+
 /// Opens the panel just under the menu-bar icon (or toggles it shut).
 fn toggle(app: &AppHandle, rect: Option<Rect>) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
@@ -754,8 +764,9 @@ fn toggle(app: &AppHandle, rect: Option<Rect>) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", &format!("Open MingChat    {}", "⌃⌥M"), true, None::<&str>)?;
+    let about_item = MenuItem::with_id(app, "about", "About MingChat", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit MingChat", true, Some("CmdOrCtrl+Q"))?;
-    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &about_item, &PredefinedMenuItem::separator(app)?, &quit])?;
     TrayIconBuilder::with_id(TRAY)
         // macOS draws the template (black + alpha) in the menu bar's own colour. Elsewhere the image is shown as is,
         // and black vanished on the dark Windows taskbar, so use the gold accent there.
@@ -771,6 +782,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => toggle(app, None),
+            "about" => about(app, None),
             "quit" => app.exit(0),
             _ => {}
         })

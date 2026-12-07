@@ -1,6 +1,6 @@
 # Builds MingChat for Apple silicon and Intel (one universal app, macOS 10.14+), wraps it in a .dmg and
 # publishes it on a GitHub Release. Alongside it, the `windows` job builds the Windows installer (NSIS, x64,
-# unsigned for now: SmartScreen warns; not yet tested on a PC), and `publish-windows` adds it to that same release once the
+# unsigned for now: SmartScreen warns), and `publish-windows` adds it to that same release once the
 # macOS job has created it. The macOS job is the only one that creates the release, so the two can't race.
 #
 # Release: bump the version (package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json), give it a section
@@ -203,7 +203,7 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md
           cat >> notes.md <<'NOTES'
 
-          ## Install on Windows (not tested on a PC yet)
+          ## Install on Windows
 
           1. Download **MingChat-*-x64-setup.exe** below (Windows 10 or 11, 64-bit).
           2. Run it. Windows SmartScreen will say it protected your PC: MingChat isn't code-signed yet. Click

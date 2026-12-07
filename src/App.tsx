@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getVersion } from "@tauri-apps/api/app";
 
 type Attachment = { name: string; mime: string | null; file: string | null; url: string | null };
 type Msg = { id: string; time: number; out: boolean; text: string; attachment: Attachment | null };
@@ -68,7 +69,7 @@ function Bubble({ m }: { m: Msg }) {
         ) : null}
         {m.text ? <div className="text"><Linked text={m.text} /></div> : null}
       </div>
-      <div className="when">{m.out ? "Mac" : "Phone"} · {when(m.time)}</div>
+      <div className="when">{m.out ? (navigator.userAgent.includes("Windows") ? "PC" : "Mac") : "Phone"} · {when(m.time)}</div>
     </div>
   );
 }
@@ -80,6 +81,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [version, setVersion] = useState("");
   const [server, setServer] = useState("");
   const [topic, setTopic] = useState("");
   const [savedTopic, setSavedTopic] = useState("");
@@ -106,7 +109,9 @@ export default function App() {
 
   useEffect(() => {
     load();
+    getVersion().then(setVersion);
     const offs = [
+      listen("chat:about", () => { setSettings(false); setAbout(true); }),
       listen<Msg>("chat:message", (e) =>
         setMsgs((cur) => {
           const i = cur.findIndex((m) => m.id === e.payload.id);
@@ -195,10 +200,26 @@ export default function App() {
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M12 10v3.5H2.5V4H6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
           )}
         </button>
-        <button className="icon" title="Settings" onClick={() => setSettings(!settings)}>⚙︎</button>
+        <button className="icon" title="Settings" onClick={() => { setAbout(false); setSettings(!settings); }}>⚙︎</button>
       </header>
 
-      {settings ? (
+      {about ? (
+        <div className="about">
+          <img src="/app-icon.png" width="72" height="72" alt="" />
+          <h2>MingChat</h2>
+          <p className="version">Version {version}</p>
+          <p>Short messages and screenshots between your computer and your phone.</p>
+          <p className="hint">A Four Ounces tool. Free, MIT licence.</p>
+          <div className="row">
+            <button onClick={() => invoke("open_link", { url: "https://github.com/kratner/mingchat/releases/latest" })}>Check for updates</button>
+            <button onClick={() => invoke("open_link", { url: "https://fourounces.live/" })}>fourounces.live</button>
+          </div>
+          <div className="row">
+            <span className="grow" />
+            <button className="primary" onClick={() => setAbout(false)}>Done</button>
+          </div>
+        </div>
+      ) : settings ? (
         <div className="settings">
           <label>Relay server<input value={server} onChange={(e) => setServer(e.target.value)} spellCheck={false} /></label>
           <label>Private topic<input value={topic} onChange={(e) => setTopic(e.target.value)} spellCheck={false} /></label>
@@ -220,6 +241,7 @@ export default function App() {
           </p>
           <div className="row">
             <span className="grow" />
+            <button className="link" onClick={() => { setSettings(false); setAbout(true); }}>About · v{version}</button>
             <button onClick={() => { setSettings(false); load(); }}>Cancel</button>
             <button className="primary" onClick={saveSettings} disabled={!!topicProblem(topic)}>Save</button>
           </div>

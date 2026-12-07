@@ -55,3 +55,12 @@ footer textarea:focus { border-color: var(--fo-gold); }
 .row button { margin-left: 6px; padding: 5px 10px; border: 1px solid var(--fo-line); border-radius: var(--fo-radius-pill); background: var(--fo-surface); }
 .row button:first-child { margin-left: 0; }
 .row button.primary { border-color: var(--fo-gold); background: var(--fo-gold); }
+
+/* About MingChat: the running version, from the tray menu's About MingChat or Settings. */
+.about { flex: 1; padding: 20px 16px 12px; overflow-y: auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.about img { border-radius: 16px; margin-bottom: 6px; }
+.about h2 { margin: 0; font-size: 18px; }
+.about .version { margin: 0 0 8px; font: 12px var(--fo-font-mono); opacity: 0.75; }
+.about p { margin: 2px 0; }
+.about .row { width: 100%; justify-content: center; margin-top: 10px; }
+button.link { background: none; border: none; padding: 0 4px; text-decoration: underline; cursor: pointer; color: inherit; opacity: 0.75; font: inherit; }

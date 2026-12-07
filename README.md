@@ -1,6 +1,6 @@
 # MingChat
 
-Short messages and screenshots between your Mac and your phone, from the menu bar. A Four Ounces tool: free, MIT.
+Short messages and screenshots between your Mac or PC and your phone, from the menu bar or tray. A Four Ounces tool: free, MIT.
 
 明 (*míng*), "bright, clear": the family's character (MingTab, MingDesk, MingShot). Say it once, clearly, and it's
 on the other screen.
@@ -19,7 +19,7 @@ on the other screen.
 ## Install
 
 Download the latest release from [Releases](https://github.com/kratner/mingchat/releases/latest): a .dmg for the
-Mac (Apple silicon and Intel, macOS 10.14+), and a Windows installer that hasn't been tested on a PC yet. The
+Mac (Apple silicon and Intel, macOS 10.14+), and an installer for Windows 10 and 11 (64-bit). The
 release notes walk through opening it the first time.
 
 ## Set up your phone

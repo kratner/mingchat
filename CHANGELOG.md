@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 (2026-12-07)
+
+- **About MingChat** in the menu-bar / tray icon's menu (and Four Ounces' menu), and from Settings: shows the
+  running version, with Check for updates and fourounces.live.
+- On Windows, your own messages are labelled PC instead of Mac.
+- The Windows installer is tested on a PC.
+
 ## 0.1.3 (2026-12-07)
 
 - Changing the topic in Settings also updates the `phone` command's topic file (`~/.config/phone/topic`), so both
