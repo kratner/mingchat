@@ -16,6 +16,21 @@ function pairLink(server: string, topic: string, key: string) {
   return PHONE_APP + "#t=" + encodeURIComponent(topic.trim()) + "&k=" + encodeURIComponent(key.trim()) +
     (s && s !== "https://ntfy.sh" ? "&s=" + encodeURIComponent(s) : "");
 }
+// The safety code: eight digits worked out from the key, the same as the phone shows (phone/seal.js safetyCode;
+// vector: key AAECAw…Hh8 → "8726 4955"). Matching codes mean the two share the key.
+async function safetyCode(key: string): Promise<string> {
+  const b64 = key.trim().replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]{43}$/.test(b64)) return "";
+  const raw = Uint8Array.from(atob(b64 + "="), (c) => c.charCodeAt(0));
+  const tag = new TextEncoder().encode("mingchat-safety1");
+  const buf = new Uint8Array(tag.length + raw.length);
+  buf.set(tag);
+  buf.set(raw, tag.length);
+  const d = new DataView(await crypto.subtle.digest("SHA-256", buf));
+  const n = String(d.getUint32(0) % 100000000).padStart(8, "0");
+  return n.slice(0, 4) + " " + n.slice(4);
+}
+
 // Mirrors topic_problem in lib.rs (which has the final say when saving): the topic is the only key, so it must be
 // long and varied enough that nobody else guesses or happens to pick it.
 function topicProblem(t: string): string | null {
@@ -104,6 +119,7 @@ export default function App() {
   const [savedServer, setSavedServer] = useState("");
   const [pairing, setPairing] = useState(false);
   const [qr, setQr] = useState("");
+  const [code, setCode] = useState("");
   const [hotkey, setHotkey] = useState("");
   const [dropping, setDropping] = useState(false);
   const [detached, setDetached] = useState(false);
@@ -203,6 +219,8 @@ export default function App() {
     );
   }
 
+  useEffect(() => { safetyCode(savedKey).then(setCode, () => setCode("")); }, [savedKey]);
+
   // The QR code shows the saved settings: what the phone pairs with has to be what this computer uses.
   useEffect(() => {
     if (!pairing || !savedKey) return;
@@ -267,6 +285,12 @@ export default function App() {
             ) : (
               <p className="hint">Messages are end-to-end encrypted: the relay carries only scrambled text. Your phone needs the key once.</p>
             )}
+            {code ? (
+              <p className="hint">
+                🔒 Safety code <b className="code">{code}</b>. Your phone shows the same code under its header when it
+                has this key.
+              </p>
+            ) : null}
           </div>
           <label>Relay server<input value={server} onChange={(e) => setServer(e.target.value)} spellCheck={false} /></label>
           <label>Private topic<input value={topic} onChange={(e) => setTopic(e.target.value)} spellCheck={false} /></label>
@@ -294,6 +318,12 @@ export default function App() {
           </div>
         </div>
       ) : (
+        <>
+        {code ? (
+          <p className="e2e" title="Only this computer and your phone have the key. The relay sees scrambled text.">
+            🔒 End-to-end encrypted · safety code <b className="code">{code}</b>
+          </p>
+        ) : null}
         <div className="thread" ref={list}>
           {msgs.length === 0 ? (
             <p className="empty">Nothing yet. Type a message, or paste or drop a screenshot, and it goes to your phone.</p>
@@ -301,6 +331,7 @@ export default function App() {
             msgs.map((m) => <Bubble key={m.id} m={m} />)
           )}
         </div>
+        </>
       )}
 
       {error ? <div className="error" onClick={() => setError("")}>{error}</div> : null}

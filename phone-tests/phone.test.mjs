@@ -31,6 +31,7 @@ await pg.screenshot({ path: `${shots}-setup.png` });
 await pg.click('#setup [type=submit]');
 await pg.waitForSelector('#chat:not([hidden])');
 await pg.waitForSelector('#dot.on', { timeout: 10000 }); ok(true, 'connected to ntfy.sh');
+ok((await pg.textContent('#e2e .code')) === (await mc.safetyCode(key)) && (await pg.isVisible('#e2e')), 'header shows encrypted + the safety code');
 
 // incoming from the computer, sealed by the `phone` command
 ok(phoneCmd('From the Mac: https://fourounces.live/mingchat/').trim() === 'sent', 'phone command sent text');
@@ -62,11 +63,11 @@ ok(Buffer.from(await mc.openFile(key, upBytes)).equals(readFileSync(`${root}/ico
 ok(phoneCmd('-f', `${root}/icons/badge-96.png`, 'from mac').includes('sent badge-96.png'), 'phone command sent a file');
 await pg.waitForSelector('.msg.in img[src^="blob:"]', { timeout: 15000 }).catch(dump); ok(true, 'computer picture unlocked and shown');
 
-// plain text (an old sender) and a message sealed with another key
+// plain text (refused since v0.3) and a message sealed with another key
 await fetch(ntfy, { method: 'POST', body: 'old plain message', headers: { Title: 'From Mac', Tags: 'computer' } });
 await fetch(ntfy, { method: 'POST', body: await mc.seal(mc.newKey(), { v: 1, from: 'computer', text: 'secret' }), headers: { Tags: 'computer' } });
 await pg.waitForSelector('.msg .locked', { timeout: 10000 }).catch(dump);
-ok(await pg.evaluate(() => [...document.querySelectorAll('.msg')].some((r) => r.textContent.includes('old plain message') && r.querySelector('.plain'))), 'plain message shows, marked not encrypted');
+ok(!(await pg.textContent('#thread')).includes('old plain message'), 'plain-text message is refused');
 ok(!(await pg.textContent('#thread')).includes('secret'), 'other-key message shows as locked');
 
 // share target: a POST like Android's share sheet makes

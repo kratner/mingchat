@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-07): only encrypted messages
+
+- **You can see it's encrypted.** Under the header, MingChat on the computer and on the phone both show
+  **🔒 End-to-end encrypted · safety code 1234 5678**. The eight digits come from the key: when the two show the
+  same code, they share the key and nobody else can read what passes between them. A different code means they
+  aren't paired with each other; pair the phone again (⚙︎ → Pair a phone). The code is also in ⚙︎ → Pair a phone on
+  the computer and in Settings on the phone.
+- **Plain-text messages are refused.** Anything posted to your topic without encryption (from an old app, the ntfy
+  app, or someone who has the topic but not the key) is dropped on both sides: it isn't shown and doesn't notify.
+  Messages kept from before 0.2 still show, marked *not encrypted*.
+
 ## 0.2.1 (2026-12-07): the Four Ounces icon on Windows
 
 - **Windows:** when the Four Ounces hub is running, MingChat joins its tray icon as it already did on the Mac: one

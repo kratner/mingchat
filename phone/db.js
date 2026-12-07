@@ -60,31 +60,13 @@ export function firstLink(text) {
   return w ? w.replace(/[)>"',.]+$/, '') : null;
 }
 
-/** ntfy's stand-in text for a file sent without words. */
-export function textOf(m) {
-  const t = m.message || '';
-  return m.attachment && t === `You received a file: ${m.attachment.name}` ? '' : t;
-}
-
-/** A plain-text ntfy message (from before encryption) → what the thread keeps, marked `plain`. */
-export function toMsg(m) {
-  return {
-    id: m.id,
-    time: m.time,
-    mine: !fromComputer(m),
-    text: textOf(m),
-    click: m.click || null,
-    att: m.attachment ? { name: m.attachment.name, mime: m.attachment.type || '', url: m.attachment.url } : null,
-    plain: true,
-  };
-}
-
 /**
- * Any ntfy message → what the thread keeps. `mine` = sent from this phone's side. Encrypted messages are unlocked
- * with `key`; one that won't unlock is kept as `locked` (sent with another key). Plain text is kept as `plain`.
+ * Any ntfy message → what the thread keeps, or null. `mine` = sent from this phone's side. Encrypted messages are
+ * unlocked with `key`; one that won't unlock is kept as `locked` (sent with another key). Since v0.3 plain text is
+ * refused (null): everything MingChat sends is encrypted, so plain text is from something else.
  */
 export async function decode(m, key) {
-  if (!isSealed(m.message)) return toMsg(m);
+  if (!isSealed(m.message)) return null;
   try {
     const e = await unseal(key, m.message);
     return {

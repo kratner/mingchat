@@ -78,5 +78,21 @@ export async function open(k, text) {
 export const sealFile = (k, bytes) => sealWith(k, bytes, AAD_FILE);
 export const openFile = (k, data) => openWith(k, data, AAD_FILE);
 
+/**
+ * A short code worked out from the key: every device holding the same key shows the same eight digits. Compare the
+ * phone's with the computer's to see that they're paired (src/App.tsx makes the same code). SHA-256 of
+ * "mingchat-safety1" + the key's 32 bytes; the first 4 bytes as a number, mod 10^8, shown as "1234 5678".
+ */
+export async function safetyCode(k) {
+  const tag = enc.encode('mingchat-safety1');
+  const raw = fromB64url(k);
+  const buf = new Uint8Array(tag.length + raw.length);
+  buf.set(tag);
+  buf.set(raw, tag.length);
+  const d = new DataView(await crypto.subtle.digest('SHA-256', buf));
+  const n = String(d.getUint32(0) % 100000000).padStart(8, '0');
+  return n.slice(0, 4) + ' ' + n.slice(4);
+}
+
 // For the cross-language test vector.
 export const _sealRaw = (k, bytes, nonce) => sealWith(k, bytes, AAD_MSG, nonce);

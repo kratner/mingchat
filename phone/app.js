@@ -2,9 +2,10 @@
 // MingChat for the phone: the same ntfy topic the computer's MingChat uses. Messages from the computer are on the
 // left, this phone's on the right. History: what this phone has seen (kept here, up to 500 messages), plus
 // whatever ntfy.sh still holds (about 12 hours) when the app opens. Since v0.2 every message is end-to-end encrypted
-// with the key from the pairing link (seal.js); plain-text ones still show, marked "not encrypted", for one release.
+// with the key from the pairing link (seal.js); since v0.3 plain-text ones are refused. Ones already kept from
+// before still show, marked "not encrypted".
 import { all, clear, decode, del, entries, get, put } from './db.js';
-import { FILE_NAME, keyProblem, openFile, seal, sealFile } from './seal.js';
+import { FILE_NAME, keyProblem, openFile, safetyCode, seal, sealFile } from './seal.js';
 
 const KEEP = 500;
 const DEFAULT_SERVER = 'https://ntfy.sh';
@@ -39,7 +40,8 @@ async function load() {
 }
 
 const saveSettings = () => put('settings', { server: state.server, topic: state.topic, key: state.key });
-const decodeAll = (list) => Promise.all(list.filter((m) => m.event === 'message').map((m) => decode(m, state.key)));
+const decodeAll = async (list) =>
+  (await Promise.all(list.filter((m) => m.event === 'message').map((m) => decode(m, state.key)))).filter(Boolean);
 const topicUrl = () => `${state.server.replace(/\/+$/, '')}/${state.topic}`;
 
 async function saveMsgs() {
@@ -413,8 +415,17 @@ function wireTopicForm(form, onSaved) {
   };
 }
 
+/** The lock line under the header and in Settings: the safety code to compare with the computer's. */
+async function showSafety() {
+  const code = keyProblem(state.key) ? '' : await safetyCode(state.key);
+  for (const el of document.querySelectorAll('.code')) el.textContent = code;
+  $('#e2e').hidden = !code;
+  $('#settings .safety').hidden = !code;
+}
+
 async function startChat() {
   showScreen('chat');
+  await showSafety();
   render();
   await drainInbox();
   await catchUp();

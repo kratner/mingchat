@@ -64,8 +64,15 @@ Format "mc1" (`phone/seal.js` and `src-tauri/src/seal.rs`, kept in step by a sha
 
 **What the relay still sees:** the topic, when each message was sent, its size, and the `computer` / `phone` tag.
 Anyone with the topic can still post to it, but without the key they can't read anything, and what they post shows
-as **not encrypted** (this release) or is refused (the next one). A private relay that hides the rest is planned
+is refused: since 0.3 MingChat drops any message that isn't encrypted, without showing it or notifying. (Messages
+kept from before 0.2 still show, marked **not encrypted**.) A private relay that hides the rest is planned
 (PLAN.md, M4b).
+
+**Seeing that it's encrypted:** both apps show **🔒 End-to-end encrypted · safety code 1234 5678** under the
+header. The eight digits come from the key (SHA-256 of `mingchat-safety1` + the key's 32 bytes; the first four
+bytes as a number, mod 10⁸). When the computer and the phone show the same code, they share the same key; a
+different code means they aren't paired with each other, and pairing again fixes it. The computer also shows the
+code in ⚙︎ → Pair a phone, the phone in its Settings.
 
 **Keep both the topic and the key to yourself.** ⚙︎ → **New key** makes a fresh key (then pair the phone again);
 **New random topic** a fresh topic. MingChat makes a random topic on first run, or reuses `~/.config/phone/topic`

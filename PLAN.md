@@ -22,6 +22,9 @@ Planning: kratner/planning #58.
     ntfy.sh. Format "mc1" (README → Encryption): AES-256-GCM, one random 256-bit key per pair, shared by the
     pairing link `…/app/#t=<topic>&k=<key>` or its QR code. The `phone` command encrypts too (`cli/phone.mjs`,
     key in `~/.config/phone/key`).
+  - **v0.3.0 (2026-12-07): plain text refused.** As decided for v0.2: anything unencrypted is dropped on the
+    computer and the phone (not shown, no notification). Both show "🔒 End-to-end encrypted · safety code" with
+    eight digits from the key, so you can see they're encrypted and paired with each other (README → Encryption).
   - **M4b Private relay.** Our own relay (Cloudflare Worker + Durable Object, or self-hosted ntfy) so ntfy.sh doesn't
     see the topic and timing either. Not started.
 - **M5 Windows.** Same app in the tray.

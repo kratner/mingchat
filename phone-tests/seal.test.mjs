@@ -28,3 +28,7 @@ ok(await throws(s.open(k, flipped)), 'a changed message is refused');
 const f = await s.sealFile(k, new TextEncoder().encode(JSON.stringify({ v: 1, from: 'phone', text: 'x' })));
 ok(await throws(s.open(k, s.PREFIX + s.toB64url(f))), 'a file is not accepted as a message');
 ok(new TextDecoder().decode(await s.openFile(k, f)).includes('"x"'), 'files round trip');
+
+// The safety code: the same vector as safetyCode() in src/App.tsx (checked by hand with Python's hashlib too).
+ok((await s.safetyCode(KEY)) === '8726 4955', 'safety code matches the vector');
+ok((await s.safetyCode(k)) !== (await s.safetyCode(s.newKey())), 'different keys give different codes');

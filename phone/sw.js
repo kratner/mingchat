@@ -8,7 +8,7 @@
 //    ntfy.sh drops them after a few hours. The page unlocks them.
 import { all, decode, firstLink, get, put } from './db.js';
 
-const VERSION = 'mingchat-phone-v2';
+const VERSION = 'mingchat-phone-v3';
 const SHELL = ['./', './index.html', './app.js', './db.js', './seal.js', './app.css', './tokens.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/badge-96.png'];
 const MEDIA = 'mingchat-media';
@@ -117,6 +117,11 @@ async function onPush(data) {
 
   const key = (await get('settings'))?.key || '';
   const msg = await decode(m, key);
+  if (!msg) {
+    // Plain text: refused since v0.3 (nothing MingChat sends is unencrypted).
+    if (!looking) await quiet();
+    return;
+  }
   await put(m.id, msg, 'inbox');
   for (const w of windows) w.postMessage({ type: 'inbox' });
 

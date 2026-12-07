@@ -47,6 +47,8 @@
       <button id="notify" class="pill" type="button" hidden>Turn on notifications</button>
       <button id="open-settings" class="icon" type="button" aria-label="Settings" title="Settings">⚙︎</button>
     </header>
+    <p id="e2e" class="e2e" title="Only this phone and your computer have the key. The relay sees scrambled text."
+      hidden>🔒 End-to-end encrypted · safety code <b class="code"></b></p>
     <div id="error" class="error" role="alert" hidden></div>
     <main id="thread" class="thread" aria-live="polite"></main>
     <div id="toast" class="toast" role="status" hidden></div>
@@ -72,6 +74,8 @@
         <input name="key" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       <p class="hint warn" hidden></p>
+      <p class="hint safety" hidden>🔒 Safety code <b class="code"></b>. MingChat on your computer shows the same code
+        (⚙︎ → Pair a phone) when they share this key.</p>
       <p class="hint">The same topic and key as MingChat on your computer (easiest: open its pairing link again).
         Changing the topic starts a new thread here.</p>
       <label>Relay server<input name="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

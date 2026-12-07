@@ -38,7 +38,10 @@ the key once.
 Sending from the phone: type in the app, tap **＋** for a photo, or on any screenshot tap **Share → MingChat**.
 
 **Upgrading from 0.1:** the ntfy app can't read encrypted messages. Pair MingChat for the phone as above and
-unsubscribe the ntfy app from your topic. Messages from before the upgrade show as *not encrypted*.
+unsubscribe the ntfy app from your topic.
+
+**Check the pairing:** the computer and the phone both show *🔒 End-to-end encrypted · safety code* under the
+header. The same code on both means they share the key.
 
 Keep the pairing code to yourself: it holds the key.
 NOTES

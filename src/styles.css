@@ -69,5 +69,7 @@ button.link { background: none; border: none; padding: 0 4px; text-decoration: u
 .settings .pair .hint { margin: 6px 0; }
 .settings .qr { background: #fff; border-radius: 8px; padding: 8px; width: 200px; margin: 8px auto 0; }
 .settings .qr svg { display: block; width: 100%; height: auto; }
+.e2e { margin: 0; padding: 3px 12px; font-size: 11px; color: var(--fo-muted); border-bottom: 1px solid var(--fo-line); }
+.code { font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--fo-gold-ink, var(--fo-gold)); }
 .when .plain { color: var(--fo-warning, #E8B86A); }
 .text.locked { font-style: italic; opacity: 0.8; }

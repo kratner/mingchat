@@ -2,9 +2,10 @@
 //
 // It relays through ntfy (ntfy.sh by default) on one private topic, the same one the `phone` command uses. Since
 // v0.2 every message is end-to-end encrypted (seal.rs, format "mc1"): the relay carries only ciphertext, and the
-// phone side is MingChat for the phone (phone/), paired with the key by link or QR code. Plain-text messages
-// (from before v0.2) still show for one release, marked "not encrypted"; for those, the `computer` tag or the
-// title "From Mac" says they came from this side.
+// phone side is MingChat for the phone (phone/), paired with the key by link or QR code. Since v0.3 a plain-text
+// message is refused: it isn't shown and doesn't notify. Plain-text ones already in the history (from before
+// v0.2) still show, marked "not encrypted"; for those, the `computer` tag or the title "From Mac" says which side
+// sent them.
 //
 // Rust owns the network and the history so the listener keeps running while the panel is hidden; the panel
 // (src/App.tsx) only renders what it's sent and calls the commands below.
@@ -147,9 +148,7 @@ struct Chat {
 
 #[derive(Deserialize, Debug)]
 struct NtfyAttachment {
-    name: String,
-    #[serde(rename = "type")]
-    mime: Option<String>,
+    // ntfy also sends name and type, but for an encrypted file those are mc1.bin; the real ones are in the envelope.
     url: Option<String>,
 }
 
@@ -172,17 +171,9 @@ fn is_from_mac(m: &NtfyMsg) -> bool {
     m.tags.iter().any(|t| t == MAC_TAG) || m.title.as_deref() == Some(MAC_TITLE)
 }
 
-/// ntfy fills `message` with "You received a file: name" when a file comes with no text; that's noise here.
-fn text_of(m: &NtfyMsg) -> String {
-    let text = m.message.clone().unwrap_or_default();
-    match &m.attachment {
-        Some(a) if text == format!("You received a file: {}", a.name) => String::new(),
-        _ => text,
-    }
-}
-
-/// An ntfy message → the thread's message, unlocked with `key` when it's encrypted.
-fn decode(m: &NtfyMsg, key: &str) -> Msg {
+/// An ntfy message → the thread's message, unlocked with `key`. A plain-text message is refused (None): since
+/// v0.3 everything MingChat and the `phone` command send is encrypted, so plain text is from something else.
+fn decode(m: &NtfyMsg, key: &str) -> Option<Msg> {
     let raw = m.message.clone().unwrap_or_default();
     let mut msg = Msg { id: m.id.clone(), time: m.time, out: is_from_mac(m), text: String::new(), attachment: None, plain: false, locked: false };
     if seal::is_sealed(&raw) {
@@ -200,18 +191,9 @@ fn decode(m: &NtfyMsg, key: &str) -> Msg {
             }
             Err(_) => msg.locked = true,
         }
-        return msg;
+        return Some(msg);
     }
-    msg.plain = true;
-    msg.text = text_of(m);
-    msg.attachment = m.attachment.as_ref().map(|a| Attachment {
-        name: a.name.clone(),
-        mime: a.mime.clone(),
-        file: None,
-        url: a.url.clone(),
-        sealed: false,
-    });
-    msg
+    None
 }
 
 /// A file type from the name, for the envelope (the phone shows pictures inline by it).
@@ -469,7 +451,7 @@ async fn on_line(app: &AppHandle, line: &[u8]) {
         return;
     }
     let key = app.state::<Chat>().config.lock().unwrap().key.clone();
-    let mut msg = decode(&m, &key);
+    let Some(mut msg) = decode(&m, &key) else { return };
     let known = {
         let chat = app.state::<Chat>();
         let inner = chat.inner.lock().unwrap();
@@ -1007,13 +989,26 @@ mod tests {
     }
 
     #[test]
-    fn direction_comes_from_tag_or_title() {
-        let mac = parse(r#"{"id":"a","time":1,"event":"message","message":"hi","tags":["computer"]}"#);
-        let phone_cmd = parse(r#"{"id":"b","time":1,"event":"message","message":"hi","title":"From Mac"}"#);
-        let phone = parse(r#"{"id":"c","time":1,"event":"message","message":"hi"}"#);
+    fn plain_text_is_refused() {
+        // v0.3: nothing unencrypted gets into the thread, whoever sent it and however it's tagged.
         let k = seal::new_key();
-        assert!(decode(&mac, &k).out && decode(&phone_cmd, &k).out && !decode(&phone, &k).out);
-        assert!(decode(&phone, &k).plain);
+        for line in [
+            r#"{"id":"a","time":1,"event":"message","message":"hi","tags":["computer"]}"#,
+            r#"{"id":"b","time":1,"event":"message","message":"hi","title":"From Mac"}"#,
+            r#"{"id":"c","time":1,"event":"message","message":"hi"}"#,
+            r#"{"id":"d","time":1,"event":"message","message":"You received a file: shot.png",
+               "attachment":{"name":"shot.png","type":"image/png","url":"https://ntfy.sh/file/d.png"}}"#,
+        ] {
+            assert!(decode(&parse(line), &k).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_locked_message_falls_back_to_the_relays_tag_for_direction() {
+        let body = seal::seal(&seal::new_key(), &seal::Envelope::from_computer("x".into())).unwrap();
+        let line = serde_json::json!({"id":"g","time":1,"event":"message","message":body,"tags":["computer"]}).to_string();
+        let msg = decode(&parse(&line), &seal::new_key()).unwrap();
+        assert!(msg.locked && msg.out);
     }
 
     #[test]
@@ -1023,10 +1018,10 @@ mod tests {
         let body = seal::seal(&k, &e).unwrap();
         // The relay's tag doesn't decide direction for a sealed message: the envelope does.
         let line = serde_json::json!({"id":"e","time":2,"event":"message","message":body,"tags":["computer"]}).to_string();
-        let msg = decode(&parse(&line), &k);
+        let msg = decode(&parse(&line), &k).unwrap();
         assert!(!msg.out && !msg.plain && !msg.locked);
         assert_eq!(msg.text, "see https://a.b/c");
-        let other = decode(&parse(&line), &seal::new_key());
+        let other = decode(&parse(&line), &seal::new_key()).unwrap();
         assert!(other.locked && other.text.is_empty());
         // A file: the real name and type come from the envelope, not ntfy's mc1.bin.
         e.name = Some("shot.png".into());
@@ -1034,7 +1029,7 @@ mod tests {
         e.text = String::new();
         let line = serde_json::json!({"id":"f","time":3,"event":"message","message":seal::seal(&k, &e).unwrap(),
             "attachment":{"name":"mc1.bin","type":"application/octet-stream","url":"https://ntfy.sh/file/f.bin"}}).to_string();
-        let att = decode(&parse(&line), &k).attachment.unwrap();
+        let att = decode(&parse(&line), &k).unwrap().attachment.unwrap();
         assert_eq!((att.name.as_str(), att.mime.as_deref(), att.sealed), ("shot.png", Some("image/png"), true));
         assert_eq!(mime_of("a.JPG").as_deref(), Some("image/jpeg"));
         assert_eq!(mime_of("noext"), None);
@@ -1047,17 +1042,6 @@ mod tests {
         assert!(!h.msgs[0].plain && !h.msgs[0].attachment.as_ref().unwrap().sealed);
         let c: Config = serde_json::from_str(r#"{"server":"https://ntfy.sh","topic":"ming-abc"}"#).unwrap();
         assert!(seal::key_problem(&c.key).is_some());
-    }
-
-    #[test]
-    fn file_only_messages_drop_ntfys_placeholder_text() {
-        let m = parse(
-            r#"{"id":"d","time":1,"event":"message","message":"You received a file: shot.png",
-               "attachment":{"name":"shot.png","type":"image/png","url":"https://ntfy.sh/file/d.png"}}"#,
-        );
-        let msg = decode(&m, &seal::new_key());
-        assert_eq!(msg.text, "");
-        assert_eq!(msg.attachment.unwrap().mime.as_deref(), Some("image/png"));
     }
 
     #[test]
