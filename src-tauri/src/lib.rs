@@ -10,7 +10,10 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,7 +21,7 @@ use base64::Engine;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, Rect, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Rect, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -484,6 +487,7 @@ struct Snapshot {
     server: String,
     topic: String,
     hotkey: &'static str,
+    detached: bool,
 }
 
 #[tauri::command]
@@ -497,6 +501,7 @@ fn snapshot(app: AppHandle) -> Snapshot {
         server: cfg.server.clone(),
         topic: cfg.topic.clone(),
         hotkey: HOTKEY,
+        detached: DETACHED.load(Ordering::SeqCst),
     }
 }
 
@@ -540,7 +545,102 @@ fn hide_panel(app: AppHandle) {
     hide(&app);
 }
 
-// ---------- the menu-bar panel ----------
+// ---------- the menu-bar panel, or a window of its own ----------
+
+/// Detached: the panel has become an ordinary window (title bar, resizable, Dock icon) that stays open
+/// when you click elsewhere. The choice and the window's frame are remembered in window.json.
+static DETACHED: AtomicBool = AtomicBool::new(false);
+static SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy)]
+struct Frame {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct WinPrefs {
+    detached: bool,
+    frame: Option<Frame>,
+}
+
+fn prefs_path(app: &AppHandle) -> PathBuf {
+    data_dir(app).join("window.json")
+}
+fn load_prefs(app: &AppHandle) -> WinPrefs {
+    fs::read(prefs_path(app)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+fn save_prefs(app: &AppHandle, f: impl FnOnce(&mut WinPrefs)) {
+    let mut p = load_prefs(app);
+    f(&mut p);
+    if let Ok(b) = serde_json::to_vec(&p) {
+        let _ = fs::write(prefs_path(app), b);
+    }
+}
+
+/// Remember where the detached window is, a moment after it stops moving or resizing.
+fn save_frame_soon(app: &AppHandle) {
+    let seq = SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        if SAVE_GEN.load(Ordering::SeqCst) != seq || !DETACHED.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(w) = app.get_webview_window(PANEL) else { return };
+        if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
+            let frame = Frame { x: pos.x, y: pos.y, w: size.width, h: size.height };
+            save_prefs(&app, |p| p.frame = Some(frame));
+        }
+    });
+}
+
+fn set_mode(app: &AppHandle, detached: bool) {
+    let Some(w) = app.get_webview_window(PANEL) else { return };
+    DETACHED.store(detached, Ordering::SeqCst);
+    if detached {
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_decorations(true);
+        let _ = w.set_resizable(true);
+        let _ = w.set_min_size(Some(LogicalSize::new(320.0, 380.0)));
+        match load_prefs(app).frame {
+            Some(f) => {
+                let _ = w.set_size(PhysicalSize::new(f.w, f.h));
+                let _ = w.set_position(PhysicalPosition::new(f.x, f.y));
+            }
+            None => {
+                let _ = w.set_size(LogicalSize::new(440.0, 640.0));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let _ = w.show();
+        let _ = w.set_focus();
+        set_status(app, None, Some(0));
+    } else {
+        let _ = w.hide();
+        let _ = w.set_min_size(None::<LogicalSize<f64>>);
+        let _ = w.set_resizable(false);
+        let _ = w.set_decorations(false);
+        let _ = w.set_size(LogicalSize::new(360.0, 520.0));
+        let _ = w.set_always_on_top(true);
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app.state::<Chat>().inner.lock().unwrap().hidden_at = Some(Instant::now());
+    }
+    save_prefs(app, |p| p.detached = detached);
+    let _ = app.emit("chat:mode", detached);
+    if detached {
+        let _ = app.emit("chat:shown", ());
+    }
+}
+
+#[tauri::command]
+fn set_detached(app: AppHandle, detached: bool) {
+    set_mode(&app, detached);
+}
 
 fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(PANEL) {
@@ -552,8 +652,22 @@ fn hide(app: &AppHandle) {
 /// Opens the panel just under the menu-bar icon (or toggles it shut).
 fn toggle(app: &AppHandle, rect: Option<Rect>) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
+    if DETACHED.load(Ordering::SeqCst) {
+        // a window of its own: the icon or the hotkey brings it to the front
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        set_status(app, None, Some(0));
+        let _ = app.emit("chat:shown", ());
+        return;
+    }
     if w.is_visible().unwrap_or(false) {
         hide(app);
+        return;
+    }
+    // Left detached last time: open as the window again.
+    if load_prefs(app).detached {
+        set_mode(app, true);
         return;
     }
     // Clicking the icon while the panel is open first blurs (and hides) it; don't reopen on that same click.
@@ -625,7 +739,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            snapshot, send_text, send_file, send_bytes, set_config, open_link, open_media, hide_panel
+            snapshot, send_text, send_file, send_bytes, set_config, open_link, open_media, hide_panel, set_detached
         ])
         .setup(|app| {
             // A menu-bar app: no Dock icon, no app menu.
@@ -654,13 +768,21 @@ pub fn run() {
             // A popover: clicking anywhere else puts it away.
             WindowEvent::Focused(f) if window.label() == PANEL => {
                 eprintln!("MingChat: panel focused={f}");
-                if !*f {
+                if !*f && !DETACHED.load(Ordering::SeqCst) {
                     hide(window.app_handle());
                 }
             }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if DETACHED.load(Ordering::SeqCst) => {
+                save_frame_soon(window.app_handle());
+            }
+            // Closing the detached window puts MingChat back in the menu bar.
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                hide(window.app_handle());
+                if DETACHED.load(Ordering::SeqCst) {
+                    set_mode(window.app_handle(), false);
+                } else {
+                    hide(window.app_handle());
+                }
             }
             _ => {}
         })

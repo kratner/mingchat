@@ -35,3 +35,9 @@ reuses `~/.config/phone/topic` if this Mac has one (the `phone` command).
     npm run icons          # regenerate icons from branding/mingchat.svg
 
 Data lives in `~/Library/Application Support/live.fourounces.mingchat/` (config.json, history.json, media/).
+
+## Detach into a window
+
+The button beside ⚙︎ turns the panel into an ordinary window: a title bar, resizable, a Dock icon, and it stays
+open when you click elsewhere. The same button, or the window's close button, puts MingChat back in the menu bar.
+It remembers which you chose and where the window was (`window.json` in the data folder). Keith, 2026-12-06.

@@ -7,7 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Attachment = { name: string; mime: string | null; file: string | null; url: string | null };
 type Msg = { id: string; time: number; out: boolean; text: string; attachment: Attachment | null };
-type Snapshot = { msgs: Msg[]; connected: boolean; server: string; topic: string; hotkey: string };
+type Snapshot = { msgs: Msg[]; connected: boolean; server: string; topic: string; hotkey: string; detached: boolean };
 
 const LINK = /(https?:\/\/[^\s<>"')]+[^\s<>"').,;:!?])/g;
 
@@ -74,6 +74,9 @@ export default function App() {
   const [topic, setTopic] = useState("");
   const [hotkey, setHotkey] = useState("");
   const [dropping, setDropping] = useState(false);
+  const [detached, setDetached] = useState(false);
+  const detachedRef = useRef(false);
+  detachedRef.current = detached;
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const filePick = useRef<HTMLInputElement>(null);
@@ -85,6 +88,7 @@ export default function App() {
       setServer(s.server);
       setTopic(s.topic);
       setHotkey(s.hotkey);
+      setDetached(s.detached);
     });
   }
 
@@ -98,6 +102,7 @@ export default function App() {
           return cur.concat(e.payload).sort((x, y) => x.time - y.time);
         }),
       ),
+      listen<boolean>("chat:mode", (e) => setDetached(e.payload)),
       listen<{ connected: boolean }>("chat:status", (e) => setConnected(e.payload.connected)),
       listen("chat:shown", () => { setError(""); setTimeout(() => input.current && input.current.focus(), 30); }),
       getCurrentWebview().onDragDropEvent((e) => {
@@ -110,7 +115,7 @@ export default function App() {
         }
       }),
     ];
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") invoke("hide_panel"); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !detachedRef.current) invoke("hide_panel"); };
     window.addEventListener("keydown", esc);
     return () => { offs.forEach((o) => o.then((f) => f())); window.removeEventListener("keydown", esc); };
   }, []);
@@ -161,11 +166,23 @@ export default function App() {
   }
 
   return (
-    <div className={"panel" + (dropping ? " dropping" : "")}>
+    <div className={"panel" + (dropping ? " dropping" : "") + (detached ? " detached" : "")}>
       <header>
         <span className="title">MingChat</span>
         <span className={"dot " + (connected ? "on" : "off")} title={connected ? "Connected" : "Offline: reconnecting"} />
         <span className="grow" />
+        <button
+          className="icon"
+          title={detached ? "Back to the menu bar" : "Detach into a window"}
+          aria-label={detached ? "Back to the menu bar" : "Detach into a window"}
+          onClick={() => invoke("set_detached", { detached: !detached })}
+        >
+          {detached ? (
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2h12v3H2zM5 8h6M8 6v7M5.5 10.5 8 13l2.5-2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          ) : (
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M12 10v3.5H2.5V4H6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          )}
+        </button>
         <button className="icon" title="Settings" onClick={() => setSettings(!settings)}>⚙︎</button>
       </header>
 
