@@ -1,6 +1,6 @@
 [package]
 name = "mingchat"
-version = "0.1.1"
+version = "0.1.2"
 description = "Short messages and screenshots between your Mac and your phone, from the menu bar."
 authors = ["Keith Ratner <keith@fourounces.live>"]
 license = "MIT"
@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["time", "sync", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+getrandom = "0.3"
 
 [profile.release]
 codegen-units = 1

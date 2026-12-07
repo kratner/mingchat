@@ -48,6 +48,9 @@ footer textarea:focus { border-color: var(--fo-gold); }
   border: 1px solid var(--fo-line); border-radius: var(--fo-radius-sm); background: var(--fo-surface); color: var(--fo-text);
   -webkit-user-select: text; user-select: text; }
 .hint { color: var(--fo-muted); font-size: 12px; }
+.hint.warn { color: var(--fo-warning, #E8B86A); }
+.settings .topic-tools { margin: -4px 0 8px; }
+.settings .topic-tools button { font-size: 12px; padding: 4px 10px; }
 .row { display: flex; align-items: center; }
 .row button { margin-left: 6px; padding: 5px 10px; border: 1px solid var(--fo-line); border-radius: var(--fo-radius-pill); background: var(--fo-surface); }
 .row button:first-child { margin-left: 0; }

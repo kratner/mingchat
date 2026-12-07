@@ -7,6 +7,16 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Attachment = { name: string; mime: string | null; file: string | null; url: string | null };
 type Msg = { id: string; time: number; out: boolean; text: string; attachment: Attachment | null };
+// Mirrors topic_problem in lib.rs (which has the final say when saving): the topic is the only key, so it must be
+// long and varied enough that nobody else guesses or happens to pick it.
+function topicProblem(t: string): string | null {
+  t = t.trim();
+  if (!/^[A-Za-z0-9_-]*$/.test(t)) return "Only letters, digits, - and _.";
+  if (t.length < 16) return "Too short: 16 or more characters. Anyone who guesses the topic can read your messages.";
+  if (new Set(t.toLowerCase()).size < 8) return "Too easy to guess: use more different characters.";
+  return null;
+}
+
 type Snapshot = { msgs: Msg[]; connected: boolean; server: string; topic: string; hotkey: string; detached: boolean };
 
 const LINK = /(https?:\/\/[^\s<>"')]+[^\s<>"').,;:!?])/g;
@@ -72,6 +82,7 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   const [server, setServer] = useState("");
   const [topic, setTopic] = useState("");
+  const [savedTopic, setSavedTopic] = useState("");
   const [hotkey, setHotkey] = useState("");
   const [dropping, setDropping] = useState(false);
   const [detached, setDetached] = useState(false);
@@ -87,6 +98,7 @@ export default function App() {
       setConnected(s.connected);
       setServer(s.server);
       setTopic(s.topic);
+      setSavedTopic(s.topic);
       setHotkey(s.hotkey);
       setDetached(s.detached);
     });
@@ -190,15 +202,26 @@ export default function App() {
         <div className="settings">
           <label>Relay server<input value={server} onChange={(e) => setServer(e.target.value)} spellCheck={false} /></label>
           <label>Private topic<input value={topic} onChange={(e) => setTopic(e.target.value)} spellCheck={false} /></label>
+          <div className="row topic-tools">
+            <button onClick={() => invoke<string>("random_topic").then(setTopic)}>New random topic</button>
+            <button onClick={() => navigator.clipboard.writeText(topic)}>Copy topic</button>
+          </div>
+          {topicProblem(topic) ? (
+            <p className="hint warn">{topicProblem(topic)} New random topic makes a safe one.</p>
+          ) : topic.trim() !== savedTopic ? (
+            <p className="hint warn">
+              After saving, subscribe the ntfy app on your phone (and MingChat on your other computers) to the new
+              topic. Messages sent to the old one won't show here.
+            </p>
+          ) : null}
           <p className="hint">
             On the phone: the ntfy app, subscribed to this topic on this server. The topic is the only key, so keep it to
             yourself. Open MingChat from anywhere with {hotkey.replace("Ctrl+Alt+", "⌃⌥")}.
           </p>
           <div className="row">
-            <button onClick={() => navigator.clipboard.writeText(topic)}>Copy topic</button>
             <span className="grow" />
             <button onClick={() => { setSettings(false); load(); }}>Cancel</button>
-            <button className="primary" onClick={saveSettings}>Save</button>
+            <button className="primary" onClick={saveSettings} disabled={!!topicProblem(topic)}>Save</button>
           </div>
         </div>
       ) : (

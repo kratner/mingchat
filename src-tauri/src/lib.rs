@@ -220,18 +220,42 @@ fn load_config(app: &AppHandle) -> Config {
     c
 }
 
+/// A fresh private topic: "ming-" + 20 random letters and digits from the OS's random source (about 103 bits).
 fn new_topic() -> String {
-    use std::hash::{BuildHasher, Hasher};
+    const ABC: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut out = String::from("ming-");
     while out.len() < 25 {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
-        for b in h.finish().to_le_bytes() {
-            out.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[(b % 36) as usize] as char);
+        let mut buf = [0u8; 32];
+        getrandom::fill(&mut buf).expect("the OS random source");
+        // 252 = 7 × 36: drop bytes above it so every character is equally likely.
+        for b in buf.into_iter().filter(|b| *b < 252) {
+            if out.len() < 25 {
+                out.push(ABC[(b % 36) as usize] as char);
+            }
         }
     }
-    out.truncate(25);
     out
+}
+
+/// Why a topic can't be used, or None. The topic is the only key (anyone who knows it can read and post), so
+/// short or repetitive names are refused; anything someone else might also pick would share their channel.
+fn topic_problem(topic: &str) -> Option<String> {
+    if !topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Some("the topic can only use letters, digits, - and _".into());
+    }
+    if topic.len() < 16 {
+        return Some("the topic needs 16 or more characters: anyone who guesses it can read your messages".into());
+    }
+    let distinct: std::collections::HashSet<char> = topic.to_ascii_lowercase().chars().collect();
+    if distinct.len() < 8 {
+        return Some("the topic is too easy to guess: use more different characters, or New random topic".into());
+    }
+    None
+}
+
+#[tauri::command]
+fn random_topic() -> String {
+    new_topic()
 }
 
 fn load_history(app: &AppHandle) -> Vec<Msg> {
@@ -512,8 +536,8 @@ fn set_config(app: AppHandle, server: String, topic: String) -> Result<(), Strin
     if !(server.starts_with("https://") || server.starts_with("http://")) {
         return Err("the server must start with https://".into());
     }
-    if topic.len() < 8 || !topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("the topic needs 8 or more letters, digits, - or _".into());
+    if let Some(problem) = topic_problem(&topic) {
+        return Err(problem);
     }
     let c = Config { server, topic };
     fs::write(data_dir(&app).join("config.json"), serde_json::to_string_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
@@ -759,7 +783,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            snapshot, send_text, send_file, send_bytes, set_config, open_link, open_media, hide_panel, set_detached
+            snapshot, send_text, send_file, send_bytes, set_config, random_topic, open_link, open_media, hide_panel, set_detached
         ])
         .setup(|app| {
             // A menu-bar app: no Dock icon, no app menu.
@@ -849,5 +873,17 @@ mod tests {
         assert_eq!(safe_name("a b/../c.png"), "a_b_.._c.png");
         assert_eq!(safe_name(""), "file");
         assert_eq!(new_topic().len(), 25);
+    }
+
+    #[test]
+    fn topics_are_random_and_checked() {
+        let a = new_topic();
+        assert!(a.starts_with("ming-") && a[5..].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert_ne!(a, new_topic());
+        assert_eq!(topic_problem(&a), None);
+        assert!(topic_problem("keith123").is_some());
+        assert!(topic_problem("aaaaaaaaaaaaaaaaaaaa").is_some());
+        assert!(topic_problem("has spaces in it here").is_some());
+        assert_eq!(topic_problem("k7Rq-x2mPz9_bW4n"), None);
     }
 }

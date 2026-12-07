@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 (2026-12-06): safer topics
+
+- **New random topic** in Settings makes a fresh private topic (`ming-` + 20 random letters and digits).
+- Settings refuses a topic that's easy to guess (under 16 characters, or too few different characters) and says
+  why. The topic is the only key: anyone who knows it can read and post, and anyone who picks the same name shares
+  the channel.
+- Changing the topic reminds you to move the phone (and your other computers) to the new one.
+- New topics come from the operating system's random source.
+
 ## 0.1.1 (2026-12-06): Windows fixes
 
 - **Windows:** the panel opens above the tray icon instead of below it, where it ran off the bottom of the screen and
