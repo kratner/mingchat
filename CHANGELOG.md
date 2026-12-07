@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 (2026-12-07)
+
+- Changing the topic in Settings also updates the `phone` command's topic file (`~/.config/phone/topic`), so both
+  keep reaching the phone. Only when that file exists and still held the old topic.
+
 ## 0.1.2 (2026-12-06): safer topics
 
 - **New random topic** in Settings makes a fresh private topic (`ming-` + 20 random letters and digits).

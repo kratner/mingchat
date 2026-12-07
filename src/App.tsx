@@ -211,7 +211,7 @@ export default function App() {
           ) : topic.trim() !== savedTopic ? (
             <p className="hint warn">
               After saving, subscribe the ntfy app on your phone (and MingChat on your other computers) to the new
-              topic. Messages sent to the old one won't show here.
+              topic. Messages sent to the old one won't show here. The phone command on this computer follows along.
             </p>
           ) : null}
           <p className="hint">

@@ -253,6 +253,18 @@ fn topic_problem(topic: &str) -> Option<String> {
     None
 }
 
+/// The `phone` command (~/.local/bin/phone) keeps its topic in ~/.config/phone/topic, and MingChat starts from it.
+/// When the topic changes here, change it there too, so both keep reaching the phone. Only when that file exists
+/// and still holds the old topic: a file pointing somewhere else on purpose is left alone. Returns whether it wrote.
+fn follow_topic(path: &std::path::Path, old: &str, new: &str) -> std::io::Result<bool> {
+    let Ok(current) = fs::read_to_string(path) else { return Ok(false) };
+    if current.trim() != old || old == new {
+        return Ok(false);
+    }
+    fs::write(path, format!("{new}\n"))?;
+    Ok(true)
+}
+
 #[tauri::command]
 fn random_topic() -> String {
     new_topic()
@@ -539,8 +551,12 @@ fn set_config(app: AppHandle, server: String, topic: String) -> Result<(), Strin
     if let Some(problem) = topic_problem(&topic) {
         return Err(problem);
     }
+    let old_topic = app.state::<Chat>().config.lock().unwrap().topic.clone();
     let c = Config { server, topic };
     fs::write(data_dir(&app).join("config.json"), serde_json::to_string_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
+    if let Ok(home) = std::env::var("HOME") {
+        let _ = follow_topic(&std::path::Path::new(&home).join(".config/phone/topic"), &old_topic, &c.topic);
+    }
     let chat = app.state::<Chat>();
     *chat.config.lock().unwrap() = c;
     chat.reconnect.notify_waiters();
@@ -885,5 +901,21 @@ mod tests {
         assert!(topic_problem("aaaaaaaaaaaaaaaaaaaa").is_some());
         assert!(topic_problem("has spaces in it here").is_some());
         assert_eq!(topic_problem("k7Rq-x2mPz9_bW4n"), None);
+    }
+
+    #[test]
+    fn phone_topic_file_follows_only_when_it_matched() {
+        let dir = std::env::temp_dir().join(format!("mingchat-test-{}", new_topic()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("topic");
+        assert!(!follow_topic(&f, "ming-old", "ming-new").unwrap()); // no file: nothing written
+        assert!(!f.exists());
+        fs::write(&f, "ming-old\n").unwrap();
+        assert!(follow_topic(&f, "ming-old", "ming-new").unwrap());
+        assert_eq!(fs::read_to_string(&f).unwrap(), "ming-new\n");
+        fs::write(&f, "elsewhere\n").unwrap();
+        assert!(!follow_topic(&f, "ming-new", "ming-newer").unwrap()); // pointed elsewhere: left alone
+        assert_eq!(fs::read_to_string(&f).unwrap(), "elsewhere\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
