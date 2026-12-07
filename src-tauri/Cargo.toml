@@ -1,6 +1,6 @@
 [package]
 name = "mingchat"
-version = "0.2.0"
+version = "0.2.1"
 description = "Short messages and screenshots between your Mac and your phone, from the menu bar."
 authors = ["Keith Ratner <keith@fourounces.live>"]
 license = "MIT"

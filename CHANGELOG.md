@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-07): the Four Ounces icon on Windows
+
+- **Windows:** when the Four Ounces hub is running, MingChat joins its tray icon as it already did on the Mac: one
+  4oz icon in the tray with MingChat (and every other running Four Ounces app) under it, and MingChat's own icon
+  hidden. Quit the hub and MingChat's icon comes back. Open MingChat from the hub and the panel opens by the 4oz
+  icon.
+
 ## 0.2.0 (2026-12-07): end-to-end encryption
 
 - **Every message and file is end-to-end encrypted** (AES-256-GCM, format "mc1"). The relay (ntfy.sh) carries only
