@@ -24,18 +24,28 @@ release notes walk through opening it the first time.
 
 ## Set up your phone
 
-Until the MingChat phone app exists (PLAN.md M3), the free **ntfy** app is the phone side.
+**MingChat for the phone** is a web app you install from Chrome: open
+**[fourounces.live/mingchat/app](https://fourounces.live/mingchat/app/)** on your phone.
 
-1. Install ntfy: [Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy) / F-Droid on Android,
-   or the [App Store](https://apps.apple.com/app/ntfy/id1625396347) on iPhone (text only: ntfy for iPhone can't
-   send pictures).
-2. On the Mac, open MingChat's panel and click **⚙︎**: it shows your private topic name.
-3. In ntfy, tap **+**, type the topic name exactly, keep the server as ntfy.sh, and tap **Subscribe**.
-4. Android, to see pictures in the app: ntfy → Settings → **Auto download attachments** → on.
-5. Type a message in MingChat; your phone should buzz.
+1. On the computer: MingChat → **⚙︎** → **Copy topic**. Get it to the phone (or open the app from a link of the form
+   `https://fourounces.live/mingchat/app/#t=<your topic>`, which fills it in).
+2. On the phone, paste the topic and tap **Start**.
+3. Chrome menu (⋮) → **Add to Home screen** → **Install**. Installed, MingChat shows in Android's **Share** sheet.
+4. Tap **Turn on notifications** and allow them. Messages from the computer then arrive even with the app closed;
+   tapping one with a link opens the link.
 
-**From the phone:** open the topic in ntfy and type. For a picture or screenshot (Android), tap **Share** on it,
-choose **ntfy** and pick the topic.
+**From the phone:** type in the app, tap **＋** for a photo or file, or on any screenshot or page tap **Share →
+MingChat**: it goes straight to the computer.
+
+It works on Android (Chrome, Edge, Samsung Internet). On iPhone it needs iOS 16.4+ and Add to Home Screen from
+Safari for notifications, and iOS has no share target for web apps.
+
+The app is in `phone/` (plain HTML/JS, no build). `scripts/publish-phone.sh` copies it into the Four Ounces site,
+then `scripts/deploy-site.sh` in four-ounces-brand publishes it.
+
+**Or the ntfy app** (the earlier way, still works): install ntfy ([Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy)
+/ [App Store](https://apps.apple.com/app/ntfy/id1625396347)), tap **+**, type the topic exactly, keep ntfy.sh, Subscribe.
+Use one or the other on a phone, or you'll get every notification twice.
 
 The topic is the only key: anyone who knows it can read and post. MingChat makes a random one on first run, or
 reuses `~/.config/phone/topic` if this Mac has one (the `phone` command).

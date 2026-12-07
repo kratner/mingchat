@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- FILE: phone/index.html (MingChat for the phone; served at fourounces.live/mingchat/app/) -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>MingChat</title>
+  <meta name="description" content="Messages and screenshots between your phone and your computer.">
+  <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <section id="setup" class="screen" hidden>
+    <header><span class="title">MingChat</span><span class="han">明聊</span></header>
+    <form class="form">
+      <p>Messages and screenshots between this phone and MingChat on your computer.</p>
+      <label>Private topic
+        <input name="topic" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ming-…">
+      </label>
+      <p class="hint warn" hidden></p>
+      <p class="hint">On your computer: MingChat → ⚙ Settings → <b>Copy topic</b>, then paste it here. The topic is the
+        only key, so keep it to yourself.</p>
+      <details>
+        <summary>Relay server</summary>
+        <label>Server<input name="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      </details>
+      <button class="primary" type="submit" disabled>Start</button>
+    </form>
+  </section>
+
+  <section id="chat" class="screen" hidden>
+    <header>
+      <span class="title">MingChat</span>
+      <span id="dot" class="dot off" title="Connecting"></span>
+      <span class="grow"></span>
+      <button id="notify" class="pill" type="button" hidden>Turn on notifications</button>
+      <button id="open-settings" class="icon" type="button" aria-label="Settings" title="Settings">⚙︎</button>
+    </header>
+    <div id="error" class="error" role="alert" hidden></div>
+    <main id="thread" class="thread" aria-live="polite"></main>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <form id="composer" class="composer">
+      <button id="attach" class="icon attach" type="button" aria-label="Send a photo or file" title="Photo or file">＋</button>
+      <input id="file" type="file" multiple hidden>
+      <textarea id="draft" rows="1" placeholder="Message your computer" aria-label="Message"></textarea>
+      <button id="send" class="primary" type="submit" disabled>Send</button>
+    </form>
+  </section>
+
+  <section id="settings" class="screen" hidden>
+    <header>
+      <span class="title">Settings</span>
+      <span class="grow"></span>
+      <button id="close-settings" class="icon" type="button" aria-label="Back" title="Back">✕</button>
+    </header>
+    <form class="form">
+      <label>Private topic
+        <input name="topic" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <p class="hint warn" hidden></p>
+      <p class="hint">The same topic as MingChat on your computer. Changing it starts a new thread here.</p>
+      <label>Relay server<input name="server" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <button class="primary" type="submit">Save</button>
+      <hr>
+      <p class="hint">To send a screenshot: Share → MingChat. It goes straight to your computer.</p>
+      <button id="forget" class="pill" type="button">Forget this phone</button>
+      <p class="hint small">MingChat · <a href="https://fourounces.live/mingchat/" target="_blank" rel="noopener">A Four Ounces tool</a></p>
+    </form>
+  </section>
+</body>
+</html>

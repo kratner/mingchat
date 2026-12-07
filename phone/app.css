@@ -1,0 +1,68 @@
+/* FILE: phone/app.css — MingChat for the phone. Four Ounces tokens (tokens.css, copied from src/), system fonts. */
+html, body { margin: 0; height: 100%; }
+body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fo-bg); color: var(--fo-text);
+  -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+
+.screen { display: flex; flex-direction: column; height: 100dvh; }
+
+header { display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+  border-bottom: 1px solid var(--fo-line); background: var(--fo-surface); }
+.title { font-weight: 700; font-size: 17px; }
+.han { color: var(--fo-gold-ink); font-size: 15px; }
+.grow { flex: 1; }
+.dot { width: 9px; height: 9px; border-radius: 50%; }
+.dot.on { background: var(--fo-success); }
+.dot.off { background: var(--fo-danger); }
+.icon { background: none; border: 0; color: var(--fo-muted); font-size: 20px; min-width: 44px; min-height: 44px;
+  border-radius: var(--fo-radius-md); }
+.icon:active { background: var(--fo-surface-2); }
+.pill { background: var(--fo-surface-2); border: 1px solid var(--fo-line); border-radius: var(--fo-radius-pill);
+  padding: 7px 12px; font-size: 14px; min-height: 36px; }
+#notify { border-color: var(--fo-gold); color: var(--fo-gold-ink); }
+.primary { background: var(--fo-gold); color: var(--fo-on-gold); border: 0; border-radius: var(--fo-radius-pill);
+  padding: 9px 16px; font-weight: 600; min-height: 44px; }
+.primary:disabled { opacity: .45; }
+
+.error { background: var(--fo-danger); color: #fff; padding: 8px 12px; font-size: 14px; }
+.toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  background: var(--fo-text); color: var(--fo-bg); padding: 8px 14px; border-radius: var(--fo-radius-pill); font-size: 14px; }
+
+.thread { flex: 1; overflow-y: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
+.empty { color: var(--fo-muted); text-align: center; margin-top: 35%; padding: 0 24px; }
+.msg { display: flex; flex-direction: column; margin-bottom: 12px; }
+.msg.out { align-items: flex-end; }
+.msg.in { align-items: flex-start; }
+.bubble { max-width: 84%; padding: 8px 12px; border-radius: 18px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.out .bubble { background: var(--fo-gold-soft); border-bottom-right-radius: 5px; }
+.in .bubble { background: var(--fo-surface); border: 1px solid var(--fo-line); border-bottom-left-radius: 5px; }
+.bubble img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; }
+.bubble img + .text { margin-top: 6px; }
+.bubble a { color: var(--fo-gold-ink); }
+.when { font-size: 12px; color: var(--fo-muted); margin-top: 3px; padding: 0 6px; }
+
+.composer { display: flex; align-items: flex-end; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--fo-line); background: var(--fo-surface); }
+.composer textarea { flex: 1; resize: none; max-height: 120px; min-height: 24px; padding: 9px 14px; border: 1px solid var(--fo-line);
+  border-radius: 22px; background: var(--fo-bg); outline: none; }
+.composer textarea:focus { border-color: var(--fo-gold); }
+.attach { font-size: 24px; color: var(--fo-gold-ink); }
+
+.form { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.form p { margin: 0; }
+.form label { display: block; font-weight: 600; }
+.form input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px;
+  font: 15px var(--fo-font-mono); border: 1px solid var(--fo-line); border-radius: var(--fo-radius-md);
+  background: var(--fo-surface); outline: none; }
+.form input:focus { border-color: var(--fo-gold); }
+.form .primary { align-self: flex-start; }
+.form hr { border: 0; border-top: 1px solid var(--fo-line); width: 100%; }
+.form summary { color: var(--fo-muted); font-size: 14px; }
+.form details label { margin-top: 8px; }
+.hint { color: var(--fo-muted); font-size: 14px; }
+.hint.warn { color: var(--fo-warning); }
+.hint.small { font-size: 12px; }
+.hint a { color: var(--fo-gold-ink); }
+#forget { align-self: flex-start; }

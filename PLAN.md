@@ -11,8 +11,11 @@ Planning: kratner/planning #58.
   notifications and unread count for incoming messages. Relay: ntfy.sh topic; phone side is the ntfy Android app.
 - **M2 Open at login + polish.** Login item toggle in settings; "send clipboard" hotkey; copy a message; delete one;
   clear history; dark/light follow the OS (done through tokens).
-- **M3 MingChat for Android.** Tauri 2 mobile or a small native app: thread, notifications with Open link, share
-  target (screenshot → MingChat in two taps), camera/gallery attach.
+- **M3 MingChat for the phone (built 2026-12-07).** An installable web app (phone/, served at
+  fourounces.live/mingchat/app/), not Tauri mobile: no Android toolchain or Play Store needed, and Android Chrome
+  gives it everything M3 asked for. Thread (kept on the phone, 500 messages), notifications through ntfy.sh Web
+  Push even when closed (tap opens the link), share target (Share → MingChat sends at once), camera/gallery/file
+  attach, pictures cached past ntfy.sh's few-hour attachment expiry. Setup link `…/app/#t=<topic>`.
 - **M4 Private relay + encryption.** End-to-end encrypt payloads (a shared key paired by QR code) so the relay
   can't read them; self-hosted ntfy or a Cloudflare Worker + Durable Object instead of ntfy.sh; pair devices by QR.
 - **M5 Windows.** Same app in the tray.
