@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2026-12-09)
+
+- **Rejoins the Four Ounces icon after the hub restarts.** If the Four Ounces hub quit and started again (an update, or sign-in), MingChat could stay attached to the old one, with its own tray icon showing beside the 4oz icon until MingChat itself was restarted. It now checks every 10 seconds and moves back under the 4oz icon on its own.
+
 ## 0.3.1 (2026-12-09): launching MingChat opens it
 
 - **Opening MingChat while it's already running now opens its panel**, from the Start menu, Finder, Spotlight or
