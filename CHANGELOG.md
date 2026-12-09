@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 (2026-12-09): launching MingChat opens it
+
+- **Opening MingChat while it's already running now opens its panel**, from the Start menu, Finder, Spotlight or
+  Launchpad. Before, with the Four Ounces hub running (where MingChat has no icon of its own), launching it again
+  on Windows started a second, invisible copy, so MingChat looked as if it wouldn't run.
+- **Only one MingChat runs at a time** on Windows.
+- **Right after installing**, MingChat opens its panel, so the first thing you see is MingChat (and ⚙︎ → Pair a
+  phone).
+- Uninstalling on Windows can delete MingChat's settings, topic and key included. After reinstalling, pair again:
+  ⚙︎ → Pair a phone on the computer whose safety code you want to keep, then copy its pairing link to the other one.
+
 ## 0.3.0 (2026-12-07): only encrypted messages
 
 - **You can see it's encrypted.** Under the header, MingChat on the computer and on the phone both show

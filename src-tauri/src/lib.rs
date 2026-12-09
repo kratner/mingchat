@@ -817,6 +817,16 @@ fn about(app: &AppHandle, rect: Option<Rect>) {
     let _ = app.emit("chat:about", ());
 }
 
+/// Opens the panel if it isn't open (never shuts it): for launching MingChat when it's already running, and for the
+/// first run. Under the Four Ounces hub MingChat has no icon of its own, so launching it again from the Start menu
+/// or Finder would otherwise look like nothing happened.
+fn show_panel(app: &AppHandle) {
+    let open = app.get_webview_window(PANEL).map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
+    if !open {
+        toggle(app, None);
+    }
+}
+
 /// Opens the panel just under the menu-bar icon (or toggles it shut).
 fn toggle(app: &AppHandle, rect: Option<Rect>) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
@@ -917,6 +927,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // One MingChat at a time (Windows, Linux): launching it again opens the running one's panel. On the Mac the
+        // system does this itself and sends Reopen (below).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_panel(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
@@ -936,6 +949,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
+            let first_run = !data_dir(&handle).join("config.json").exists();
             let client = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .user_agent(concat!("MingChat/", env!("CARGO_PKG_VERSION")))
@@ -950,6 +964,15 @@ pub fn run() {
             start_hub(&handle);
             if let Err(e) = app.global_shortcut().register(HOTKEY) {
                 eprintln!("MingChat: couldn't register {HOTKEY}: {e}");
+            }
+            if first_run {
+                // Just installed: show the panel (after the hub has had a moment to connect) so there's something
+                // to see, and the Pair a phone button.
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let _ = h.clone().run_on_main_thread(move || show_panel(&h));
+                });
             }
             start_listener(handle);
             Ok(())
@@ -976,8 +999,15 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MingChat");
+        .build(tauri::generate_context!())
+        .expect("error while building MingChat")
+        .run(|_app, _event| {
+            // macOS: opening MingChat from Finder, Spotlight or Launchpad while it runs.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_panel(_app);
+            }
+        });
 }
 
 #[cfg(test)]
