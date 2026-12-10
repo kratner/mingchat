@@ -38,3 +38,6 @@ build/
 
 # Rust build output
 src-tauri/target/
+
+# Promo video output (scripts/promo-video.mjs)
+release/

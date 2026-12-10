@@ -13,7 +13,8 @@
     "icons": "node scripts/icons.mjs",
     "test": "cd src-tauri && cargo test && cd .. && node phone-tests/seal.test.mjs",
     "test:phone": "node phone-tests/phone.test.mjs",
-    "test:seal": "node phone-tests/seal.test.mjs"
+    "test:seal": "node phone-tests/seal.test.mjs",
+    "promo": "node scripts/promo-video.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
