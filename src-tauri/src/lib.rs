@@ -749,11 +749,31 @@ fn save_frame_soon(app: &AppHandle) {
             return;
         }
         let Some(w) = app.get_webview_window(PANEL) else { return };
+        // Minimized, Windows reports the window at -32000,-32000 with no size: never remember that.
+        if w.is_minimized().unwrap_or(false) {
+            return;
+        }
         if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
             let frame = Frame { x: pos.x, y: pos.y, w: size.width, h: size.height };
-            save_prefs(&app, |p| p.frame = Some(frame));
+            if frame_usable(&w, frame) {
+                save_prefs(&app, |p| p.frame = Some(frame));
+            }
         }
     });
+}
+
+/// A remembered frame is used only if it has a size and its top-left part is on a screen that's still there, so a
+/// frame saved while minimized (Windows: -32000,-32000, 0x0) or on an unplugged monitor can't open the window
+/// out of sight.
+fn frame_usable(w: &tauri::WebviewWindow, f: Frame) -> bool {
+    if f.w < 200 || f.h < 200 {
+        return false;
+    }
+    let (cx, cy) = (f.x + 100, f.y + 40); // a point inside the title bar
+    w.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        cx >= p.x && cy >= p.y && cx < p.x + s.width as i32 && cy < p.y + s.height as i32
+    })
 }
 
 fn set_mode(app: &AppHandle, detached: bool) {
@@ -764,13 +784,14 @@ fn set_mode(app: &AppHandle, detached: bool) {
         let _ = w.set_decorations(true);
         let _ = w.set_resizable(true);
         let _ = w.set_min_size(Some(LogicalSize::new(320.0, 380.0)));
-        match load_prefs(app).frame {
+        match load_prefs(app).frame.filter(|f| frame_usable(&w, *f)) {
             Some(f) => {
                 let _ = w.set_size(PhysicalSize::new(f.w, f.h));
                 let _ = w.set_position(PhysicalPosition::new(f.x, f.y));
             }
             None => {
                 let _ = w.set_size(LogicalSize::new(440.0, 640.0));
+                let _ = w.center();
             }
         }
         #[cfg(target_os = "macos")]
@@ -821,7 +842,10 @@ fn about(app: &AppHandle, rect: Option<Rect>) {
 /// first run. Under the Four Ounces hub MingChat has no icon of its own, so launching it again from the Start menu
 /// or Finder would otherwise look like nothing happened.
 fn show_panel(app: &AppHandle) {
-    let open = app.get_webview_window(PANEL).map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
+    let open = app
+        .get_webview_window(PANEL)
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+        .unwrap_or(false);
     if !open {
         toggle(app, None);
     }
