@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 (2026-12-12): Return to Chat
 
 - **The way back to the chat is clear.** In Settings and About, the ⚙︎ at the top right turns into a chat icon,
   "Return to Chat". It leaves without saving, like Cancel.

@@ -1,7 +1,7 @@
 {
   "name": "mingchat",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "description": "Short messages and screenshots between your Mac and your phone, from the menu bar.",
   "license": "MIT",
