@@ -37,7 +37,7 @@ const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 const safeName = (n) => (n || 'file').replace(/[^A-Za-z0-9._-]/g, '_') || 'file';
 
 async function post(init) {
-  const r = await fetch(`${server}/${topic}`, { ...init, headers: { Title: 'From Mac', Tags: 'computer', ...(init.headers || {}) } });
+  const r = await fetch(`${server}/${topic}`, { ...init, headers: { Title: process.platform === 'win32' ? 'From PC' : 'From Mac', Tags: 'computer', ...(init.headers || {}) } });
   if (!r.ok) fail(`the relay said ${r.status}: ${(await r.text()).trim()}`);
   return r.json();
 }

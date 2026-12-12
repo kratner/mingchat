@@ -52,7 +52,7 @@ export const clear = (store) => run(store, 'readwrite', (s) => s.clear());
 // ---- shared message logic (page + worker) ----
 
 
-/** The desktop app tags what it sends `computer`; the `phone` command titles it "From Mac". Everything else is ours. */
+/** The desktop app tags what it sends `computer`; the `phone` command titles it "From Mac" (or "From PC"). Everything else is ours. */
 export const fromComputer = (m) => (m.tags || []).includes('computer') || m.title === 'From Mac';
 
 export function firstLink(text) {

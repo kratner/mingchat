@@ -245,7 +245,18 @@ export default function App() {
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 2h5v5M14 2 8 8M12 10v3.5H2.5V4H6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
           )}
         </button>
-        <button className="icon" title="Settings" onClick={() => { setAbout(false); setSettings(!settings); }}>⚙︎</button>
+        {settings || about ? (
+          <button
+            className="icon"
+            title="Return to Chat"
+            aria-label="Return to Chat"
+            onClick={() => { setAbout(false); setSettings(false); setPairing(false); setError(""); load(); }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 3h11v7.5H7L4 13v-2.5H2.5z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
+          </button>
+        ) : (
+          <button className="icon" title="Settings" aria-label="Settings" onClick={() => setSettings(true)}>⚙︎</button>
+        )}
       </header>
 
       {about ? (
