@@ -5,7 +5,7 @@
 - **Windows: MingChat's own window could stop opening.** If it was minimized when MingChat saved where the window
   was, MingChat remembered Windows' "minimized" spot (far off screen, no size) and opened there from then on, out
   of sight. It no longer saves that, ignores a saved spot that isn't on a screen (an unplugged monitor too) and
-  centres the window instead, and launching MingChat again brings a minimized window back.
+  centers the window instead, and launching MingChat again brings a minimized window back.
 
 ## 0.3.3 (2026-12-12): Return to Chat
 
