@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The way back to the chat is clear.** In Settings and About, the ⚙︎ at the top right turns into a chat icon,
+  "Return to Chat". It leaves without saving, like Cancel.
+- The `phone` command titles messages sent from Windows "From PC" instead of "From Mac".
+
 ## 0.3.2 (2026-12-09)
 
 - **Rejoins the Four Ounces icon after the hub restarts.** If the Four Ounces hub quit and started again (an update, or sign-in), MingChat could stay attached to the old one, with its own tray icon showing beside the 4oz icon until MingChat itself was restarted. It now checks every 10 seconds and moves back under the 4oz icon on its own.
