@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 (2026-12-12): the window opens on Windows again
 
 - **Windows: MingChat's own window could stop opening.** If it was minimized when MingChat saved where the window
   was, MingChat remembered Windows' "minimized" spot (far off screen, no size) and opened there from then on, out
